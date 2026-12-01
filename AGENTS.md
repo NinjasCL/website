@@ -81,9 +81,11 @@ src/ninjas/blog.gleam        Shared blogatto configuration (posts, feeds, sitema
 src/ninjas/home.gleam        The home page (hero, sections, showcase cards, banner wall)
 src/ninjas/local.gleam       Live-reload dev server at http://127.0.0.1:3000
 src/ninjas/extra_pages.gleam Root-level 404.html writer (outside blogatto routes)
+src/ninjas/publishers.gleam  `publisher` frontmatter tag and destination rules
 src/qiita.gleam              Qiita publisher: generate/publish Japanese variants
 src/qiita_ffi.erl            Erlang shim for CLI arguments and environment variables
 test/ninjas_test.gleam       gleeunit entrypoint; test functions end with `_test`
+test/publishers_test.gleam   Publisher tag parsing and destination rules
 test/qiita_test.gleam        Qiita conversion, selection, and request tests
 drafts/                      Unpublished djot drafts: one directory per post; never read by publishers
 blog/                        Djot post sources: one directory per published post
@@ -269,6 +271,14 @@ Aliases: `task s` (setup), `task b` (build), `task o` (optimize), `task q` (qiit
   never translate across variants.
 - The footer's copyright year is always the build's current year; the home
   page lists default-language posts only.
+- `publisher` is an optional frontmatter tag: a comma-separated list such as
+  `publisher: ninjas.cl, qiita, dev.to, medium`. An absent or empty tag means
+  `ninjas.cl` only, so untagged posts stay site-only. Values are trimmed,
+  lowercased, and deduplicated by `src/ninjas/publishers.gleam`, which also
+  fixes each external destination's language, format, config filename, and
+  source variant (Qiita: Japanese Markdown from `index-ja.djot`; dev.to and
+  Medium: English Markdown from `index-en.djot`). Repeat the tag on every
+  language variant of a post, as with `slug`.
 
 ### Qiita publisher
 
@@ -291,6 +301,10 @@ Aliases: `task s` (setup), `task b` (build), `task o` (optimize), `task q` (qiit
 - Generated files carry Qiita's item fields, source-tracking fields, and an
   empty `qiita_item_id`. The body is CommonMark converted from the Japanese
   djot source, with site-root asset URLs made absolute.
+- Only posts whose `publisher` frontmatter names `qiita` are eligible. Catalog
+  scans and the latest-post default skip untagged posts; an explicit selector
+  for an undeclared post fails with `PublisherNotDeclared`. Publication obeys
+  the same tag, so removing it prevents a stale `qiita.toml` from being sent.
 
 ## OpenSpec 2.0
 

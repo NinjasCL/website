@@ -6,7 +6,8 @@
 //// post, `--all` for the whole catalog, or `--publish` to send the generated
 //// file to Qiita. Publication reads `QIITA_TOKEN` from `.env` and creates a
 //// new item unless the TOML already has a `qiita_item_id`, in which case it
-//// updates that item.
+//// updates that item. Only posts whose frontmatter `publisher` tag names
+//// `qiita` are eligible; an untagged post is site-only by default.
 
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -23,6 +24,7 @@ import gleam/result
 import gleam/string
 import gleam/time/calendar
 import gleam/time/timestamp
+import ninjas/publishers
 import simplifile
 import site
 import tom
@@ -37,6 +39,7 @@ pub type Error {
   InvalidArguments(reason: String)
   PostNotFound(directory: String)
   NoJapanesePosts(directory: String)
+  PublisherNotDeclared(path: String)
   QiitaFileNotFound(path: String)
   InvalidQiitaFile(path: String, reason: String)
   MissingToken
@@ -291,6 +294,8 @@ pub fn describe_error(error: Error) -> String {
     PostNotFound(directory) -> "No Japanese post found at " <> directory
     NoJapanesePosts(directory) ->
       "No post with a Japanese source found in " <> directory
+    PublisherNotDeclared(path) ->
+      path <> " does not declare qiita in its publisher frontmatter"
     QiitaFileNotFound(path) -> "No qiita.toml found at " <> path
     InvalidQiitaFile(path, reason) -> path <> " is invalid: " <> reason
     MissingToken -> "QIITA_TOKEN is missing from .env and the environment"
@@ -375,6 +380,7 @@ fn generate_directory(directory: String) -> Result(Int, Error) {
         simplifile.read(source_path)
         |> result.map_error(fn(reason) { CouldNotRead(source_path, reason) }),
       )
+      use Nil <- result.try(ensure_declared(source_path, source))
       use content <- result.try(source_to_toml(source_path, source))
       use Nil <- result.try(write_qiita_file(directory, content))
       Ok(1)
@@ -382,8 +388,18 @@ fn generate_directory(directory: String) -> Result(Int, Error) {
   }
 }
 
-/// Collect every post that ships a Japanese source. Posts without one are
-/// skipped, so a partially migrated catalog can still export the rest.
+/// A config file is only authorized when the post's frontmatter names Qiita.
+/// An explicit selection reports that; catalog scans simply skip the post.
+fn ensure_declared(path: String, source: String) -> Result(Nil, Error) {
+  case publishers.is_declared(source, publishers.qiita.name) {
+    True -> Ok(Nil)
+    False -> Error(PublisherNotDeclared(path))
+  }
+}
+
+/// Collect every post that ships a Japanese source and declares Qiita as a
+/// publisher. Posts that fail either check are skipped, so a partially
+/// migrated catalog can still export the rest.
 fn load_candidates(blog_directory: String) -> Result(List(Candidate), Error) {
   use entries <- result.try(
     simplifile.read_directory(blog_directory)
@@ -421,16 +437,21 @@ fn load_candidate(
         simplifile.read(source_path)
         |> result.map_error(fn(reason) { CouldNotRead(source_path, reason) }),
       )
-      use metadata <- result.try(parse_metadata(source_path, source))
-      Ok([
-        Candidate(
-          directory: directory,
-          source_path: source_path,
-          source: source,
-          metadata: metadata,
-        ),
-        ..candidates
-      ])
+      case publishers.is_declared(source, publishers.qiita.name) {
+        False -> Ok(candidates)
+        True -> {
+          use metadata <- result.try(parse_metadata(source_path, source))
+          Ok([
+            Candidate(
+              directory: directory,
+              source_path: source_path,
+              source: source,
+              metadata: metadata,
+            ),
+            ..candidates
+          ])
+        }
+      }
     }
   }
 }
@@ -467,6 +488,7 @@ pub fn publish(
   use token <- result.try(token_from_sources(dotenv, environment("QIITA_TOKEN")))
   use directories <- result.try(selected_directories(blog_directory, selection))
   list.try_fold(directories, 0, fn(count, directory) {
+    use Nil <- result.try(publisher_declared_in(directory))
     use file <- result.try(load_publisher_file(directory))
     use item <- result.try(parse_publisher_file(file))
     use item_id <- result.try(send_item(item, token))
@@ -549,6 +571,26 @@ fn selected_directories(
         |> result.map_error(fn(_) { NoJapanesePosts(blog_directory) }),
       )
       Ok([candidate.directory])
+    }
+  }
+}
+
+/// Publication obeys the same tag as generation: a post that no longer lists
+/// Qiita is not sent, even if an older generated file is still on disk.
+fn publisher_declared_in(directory: String) -> Result(Nil, Error) {
+  let path = directory <> "/index-ja.djot"
+  use exists <- result.try(
+    simplifile.is_file(path)
+    |> result.map_error(fn(reason) { CouldNotRead(path, reason) }),
+  )
+  case exists {
+    False -> Ok(Nil)
+    True -> {
+      use source <- result.try(
+        simplifile.read(path)
+        |> result.map_error(fn(reason) { CouldNotRead(path, reason) }),
+      )
+      ensure_declared(path, source)
     }
   }
 }

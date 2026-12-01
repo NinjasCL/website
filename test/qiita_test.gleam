@@ -5,7 +5,7 @@ import gleam/string
 import qiita
 import simplifile
 
-const sample_source = "---\ntitle: \"Prueba \\\"Qiita\\\"\"\nslug: prueba-qiita\ndate: 2026-11-16 00:00:00 -03:00\ntags: gleam, ninjas.cl\n---\n\n## *Título* con _énfasis_\n\nTexto con `código_con_guion` y valor_como_este y 2 * 3.\n\n```go {summary=\"Mostrar solución\"}\npackage main\n```\n\n![Portada](/blog/prueba-qiita/cover-1280x720.png)\n"
+const sample_source = "---\ntitle: \"Prueba \\\"Qiita\\\"\"\nslug: prueba-qiita\ndate: 2026-11-16 00:00:00 -03:00\ntags: gleam, ninjas.cl\npublisher: ninjas.cl, qiita\n---\n\n## *Título* con _énfasis_\n\nTexto con `código_con_guion` y valor_como_este y 2 * 3.\n\n```go {summary=\"Mostrar solución\"}\npackage main\n```\n\n![Portada](/blog/prueba-qiita/cover-1280x720.png)\n"
 
 fn source_with_date(date: String) -> String {
   string.replace(sample_source, "2026-11-16 00:00:00 -03:00", date)
@@ -322,6 +322,61 @@ pub fn qiita_export_reports_a_missing_post_test() {
 
   assert qiita.generate(root, qiita.Selected("no-existe"))
     == Error(qiita.PostNotFound(root <> "/no-existe"))
+
+  let assert Ok(Nil) = simplifile.delete(root)
+  Nil
+}
+
+fn create_site_only_post(root: String, slug: String, date: String) -> String {
+  let directory = create_post(root, slug, date)
+  let path = directory <> "/index-ja.djot"
+  let assert Ok(source) = simplifile.read(path)
+  let assert Ok(Nil) =
+    simplifile.write(
+      path,
+      string.replace(source, "publisher: ninjas.cl, qiita\n", ""),
+    )
+  directory
+}
+
+pub fn qiita_export_all_skips_undeclared_posts_test() {
+  let root = "./build/qiita-test-publisher"
+  let _ = simplifile.delete(root)
+  let declared = create_post(root, "declarada", "2026-11-16 00:00:00 -03:00")
+  let site_only =
+    create_site_only_post(root, "solo-sitio", "2026-11-15 00:00:00 -03:00")
+
+  let assert Ok(1) = qiita.generate(root, qiita.All)
+  let assert Ok(True) = simplifile.is_file(declared <> "/qiita.toml")
+  let assert Ok(False) = simplifile.is_file(site_only <> "/qiita.toml")
+
+  let assert Ok(Nil) = simplifile.delete(root)
+  Nil
+}
+
+pub fn qiita_export_selected_rejects_an_undeclared_post_test() {
+  let root = "./build/qiita-test-publisher-selected"
+  let _ = simplifile.delete(root)
+  let site_only =
+    create_site_only_post(root, "solo-sitio", "2026-11-16 00:00:00 -03:00")
+
+  assert qiita.generate(root, qiita.Selected("solo-sitio"))
+    == Error(qiita.PublisherNotDeclared(site_only <> "/index-ja.djot"))
+
+  let assert Ok(Nil) = simplifile.delete(root)
+  Nil
+}
+
+pub fn qiita_latest_ignores_undeclared_posts_test() {
+  let root = "./build/qiita-test-publisher-latest"
+  let _ = simplifile.delete(root)
+  let older = create_post(root, "declarada", "2020-01-01 00:00:00 +00:00")
+  let newer =
+    create_site_only_post(root, "reciente", "2026-11-16 00:00:00 -03:00")
+
+  let assert Ok(1) = qiita.generate(root, qiita.Latest)
+  let assert Ok(True) = simplifile.is_file(older <> "/qiita.toml")
+  let assert Ok(False) = simplifile.is_file(newer <> "/qiita.toml")
 
   let assert Ok(Nil) = simplifile.delete(root)
   Nil
