@@ -1796,7 +1796,8 @@ pub fn showcase_buttons_are_enlarged_test() {
 
 pub fn emojis_render_as_static_icons_test() {
   // The featured-post heading (with its star icon) only renders when a
-  // post exists, so the home view is exercised with a one-post fixture.
+  // second entry follows the newest one, so the home view is exercised
+  // with a two-post fixture.
   let fixture =
     post.Post(
       title: "Bienvenidos a Ninjas.cl",
@@ -1815,7 +1816,9 @@ pub fn emojis_render_as_static_icons_test() {
       extras: dict.new(),
     )
 
-  let html = home.view(home.spanish_text, [fixture]) |> element.to_string
+  let html =
+    home.view(home.spanish_text, [fixture, older_post_fixture()])
+    |> element.to_string
 
   // The navbar leads with its icons; the flower precedes Sobre nosotros.
   let assert Ok(#(_, after_desktop)) =
@@ -1920,12 +1923,32 @@ fn featured_post_fixture(image: option.Option(String)) -> post.Post(Nil) {
   )
 }
 
+/// An older bare entry beside the fixture above, so a home render
+/// carries both rows: blogatto hands the route views the posts sorted
+/// newest first, and the fixtures arrive in that order.
+fn older_post_fixture() -> post.Post(Nil) {
+  post.Post(
+    ..featured_post_fixture(option.None),
+    title: "Una entrada anterior",
+    slug: "una-entrada-anterior",
+    url: "https://ninjas.cl/blog/una-entrada-anterior/",
+    date: timestamp.from_calendar(
+      date: calendar.Date(2026, calendar.November, 9),
+      time: calendar.TimeOfDay(0, 0, 0, 0),
+      offset: calendar.utc_offset,
+    ),
+  )
+}
+
 pub fn featured_post_follows_about_row_test() {
-  // With its own featured image, the featured post renders the row: the
-  // figure leads before the title, and the button is a large icon one.
+  // The home's post rows — the latest one and the featured one —
+  // follow the Sobre nosotros structure: the figure leads before the
+  // title, and the button is a large icon one. The image fixture is
+  // the newest, so its row is the latest one and carries the image.
   let html =
     home.view(home.spanish_text, [
       featured_post_fixture(option.Some("/img/superclubnet.jpg")),
+      older_post_fixture(),
     ])
     |> element.to_string
 
@@ -1940,7 +1963,10 @@ pub fn featured_post_follows_about_row_test() {
   assert after_reader |> string.contains("Leer entrada")
   // Without a featured image, the Ninjas placeholder keeps the row.
   let bare =
-    home.view(home.spanish_text, [featured_post_fixture(option.None)])
+    home.view(home.spanish_text, [
+      featured_post_fixture(option.None),
+      older_post_fixture(),
+    ])
     |> element.to_string
   assert bare |> string.contains("post__cols")
   assert bare |> string.contains("src=\"/img/Ninjas.png\"")
@@ -1968,8 +1994,9 @@ pub fn featured_post_follows_about_row_test() {
 }
 
 pub fn featured_post_title_leads_with_the_posts_icon_test() {
-  // The home page's featured row leads its linked title with the
-  // post's own icon — the newspaper fallback staying covered by the
+  // The home page's post rows lead their linked titles with the post's
+  // own icon — here the lone entry's latest row, the same renderer the
+  // featured row uses — the newspaper fallback staying covered by the
   // about-row test above.
   let iconed = icon_fixture(option.Some("Earth_32x32_4.png"))
   let html = home.view(home.spanish_text, [iconed]) |> element.to_string
@@ -2855,12 +2882,15 @@ pub fn posts_lists_lead_titles_with_their_icons_test() {
       extras: dict.from_list([#("icon", "Earth_32x32_4.png")]),
     )
   let plain = nav_fixture("plain", 30)
+  let another = nav_fixture("another", 40)
 
-  // The home: two entries, one featured and one listed — whichever the
-  // random pick takes — each title led by its own icon, and the list
-  // entry's link carrying its icon before its title.
+  // The home: the newest entry rides the latest row, one of the
+  // others is featured, the last one is listed — whichever the random
+  // pick takes — each title led by its own icon, and the list entry's
+  // link carrying its icon before its title.
   let home_html =
-    home.view(home.spanish_text, [iconed, plain]) |> element.to_string
+    home.view(home.spanish_text, [iconed, plain, another])
+    |> element.to_string
   let assert Ok(#(_, home_after_earth)) =
     string.split_once(home_html, "src=\"/icons/win95/Earth_32x32_4.png\"")
   assert home_after_earth |> string.contains("Entrada iconed")
@@ -2907,43 +2937,51 @@ pub fn posts_lists_lead_titles_with_their_icons_test() {
 }
 
 pub fn featured_post_is_a_random_pick_test() {
-  // The featured entry is a build-time random pick among the
-  // default-language posts: exactly one featured row with the "Leer
-  // entrada" button, the remaining entries in the "Más entradas"
-  // list, and a lone post always featured.
+  // The featured entry is a build-time random pick among the entries
+  // after the newest one: the newest entry heads the section as the
+  // "Entrada más reciente" row, exactly one featured row follows with
+  // its own "Leer entrada" button, and the remaining entry rides the
+  // "Más entradas" list — never the latest one.
   let a = nav_fixture("pick-a", 10)
   let b = nav_fixture("pick-b", 20)
   let c = nav_fixture("pick-c", 30)
 
   let html = home.view(home.spanish_text, [a, b, c]) |> element.to_string
   assert html |> string.contains("Entrada destacada")
-  // One featured row with its button.
+  // Two rows with their buttons: the latest one and the featured one.
   let pieces = string.split(html, "Leer entrada")
-  assert list.length(pieces) == 2
-  // Every entry appears somewhere: the pick in the featured row, the
-  // other two in the list.
+  assert list.length(pieces) == 3
+  // Every entry appears somewhere: pick-a in the latest row, the pick
+  // in the featured row, the other one in the list.
   assert html |> string.contains("Entrada pick-a")
   assert html |> string.contains("Entrada pick-b")
   assert html |> string.contains("Entrada pick-c")
-  // The "Más entradas" list carries the remaining two entries.
+  // The latest row is the newest entry alone, above the featured one.
+  let assert Ok(#(before_featured, after_featured)) =
+    string.split_once(html, "Entrada destacada")
+  assert before_featured |> string.contains("Entrada pick-a")
+  assert string.contains(after_featured, "Entrada pick-a") == False
+  // The "Más entradas" list carries the remaining entry.
   let list_items = string.split(html, "<li>")
-  assert list.length(list_items) == 3
+  assert list.length(list_items) == 2
 
-  // A lone post is always the featured one, with no more list.
+  // A lone post is the latest row alone, with no featured heading and
+  // no list.
   let lone = home.view(home.spanish_text, [b]) |> element.to_string
-  assert lone |> string.contains("Entrada destacada")
+  assert lone |> string.contains("Entrada más reciente")
   assert lone |> string.contains("Leer entrada")
+  assert string.contains(lone, "Entrada destacada") == False
   assert string.contains(lone, "rs-list--stars") == False
   assert string.contains(lone, "Ver Todos") == False
 }
 
 pub fn more_posts_list_is_trimmed_to_ten_test() {
-  // The "Más entradas" list is a trimmed random sample: with thirteen
-  // posts, whichever entry the featured pick lands on, the list
-  // renders exactly ten of the remaining twelve — a fresh set each
-  // build, order aside — under its icon-led heading, with the "Ver
-  // Todos" button linking the blog index. A small catalog lists every
-  // remaining entry and keeps the button.
+  // The "Más entradas" list is a trimmed random sample: with fourteen
+  // posts, whichever entries the latest and featured picks take, the
+  // list renders exactly ten of the remaining twelve — a fresh set
+  // each build, order aside — under its icon-led heading, with the
+  // "Ver Todos" button linking the blog index. A small catalog lists
+  // every remaining entry and keeps the button.
   let posts =
     int.range(from: 1, to: 14, with: [], run: fn(acc, n) {
       [nav_fixture("trim-" <> int.to_string(n), n * 10), ..acc]
@@ -2951,13 +2989,13 @@ pub fn more_posts_list_is_trimmed_to_ten_test() {
 
   let html = home.view(home.spanish_text, posts) |> element.to_string
 
-  // Exactly ten list rows — and eleven titles reach the page: the
-  // featured one (twice: its cover alt and its row) plus the ten
-  // picks, the two the sample left out appearing nowhere.
+  // Exactly ten list rows — and fourteen titles reach the page: the
+  // latest and featured entries (twice each: cover alt and row) plus
+  // the ten picks, the two the sample left out appearing nowhere.
   let list_items = string.split(html, "<li>")
   assert list.length(list_items) == 11
   let title_pieces = string.split(html, "Entrada trim-")
-  assert list.length(title_pieces) == 13
+  assert list.length(title_pieces) == 15
 
   // The heading leads with the stack-of-documents icon, following the
   // featured section.
@@ -2979,7 +3017,8 @@ pub fn more_posts_list_is_trimmed_to_ten_test() {
   assert after_shdocvw |> string.contains("Ver Todos")
 
   // A small catalog lists every remaining entry, button included:
-  // three posts leave two for the list.
+  // three posts leave one for the list after the latest and featured
+  // picks.
   let small =
     home.view(home.spanish_text, [
       nav_fixture("small-a", 10),
@@ -2988,12 +3027,115 @@ pub fn more_posts_list_is_trimmed_to_ten_test() {
     ])
     |> element.to_string
   let small_items = string.split(small, "<li>")
-  assert list.length(small_items) == 3
+  assert list.length(small_items) == 2
   let assert Ok(#(_, small_section)) = string.split_once(small, "Más entradas")
   assert small_section
     |> string.contains(
       "class=\"rs-btn rs-btn--icon rs-btn--large\" href=\"/blog\"",
     )
+}
+
+pub fn latest_post_renders_above_featured_test() {
+  // The newest entry heads the posts section as the "Entrada más
+  // reciente" row — the date-time icon leading its heading — above
+  // the featured one, and the featured pick never repeats it: several
+  // renders, the picks varying, the latest row always the newest
+  // entry alone.
+  let newest = nav_fixture("latest-new", 10)
+  let middle = nav_fixture("latest-mid", 20)
+  let oldest = nav_fixture("latest-old", 30)
+
+  list.each(list.repeat(Nil, 5), fn(_) {
+    let html =
+      home.view(home.spanish_text, [newest, middle, oldest])
+      |> element.to_string
+
+    let assert Ok(#(before_featured, after_featured)) =
+      string.split_once(html, "Entrada destacada")
+
+    // The date-time icon leads the latest heading above the featured
+    // one.
+    let assert Ok(#(_, after_clock)) =
+      string.split_once(
+        before_featured,
+        "src=\"/icons/win95/Timedate200_32x32_4.png\"",
+      )
+    assert after_clock |> string.contains("Entrada más reciente")
+
+    // The latest row is the newest entry alone.
+    assert before_featured |> string.contains("Entrada latest-new")
+    assert string.contains(before_featured, "Entrada latest-mid") == False
+    assert string.contains(before_featured, "Entrada latest-old") == False
+
+    // The featured row and the list cover the rest — the newest entry
+    // appears nowhere after the featured heading.
+    assert string.contains(after_featured, "Entrada latest-new") == False
+    assert after_featured |> string.contains("Entrada latest-mid")
+    assert after_featured |> string.contains("Entrada latest-old")
+  })
+}
+
+pub fn lone_post_renders_only_latest_test() {
+  // A lone post is the section's only row: the "Entrada más reciente"
+  // heading and its row render — button included — while the
+  // featured heading, the more-posts list, and the view-all button do
+  // not.
+  let html =
+    home.view(home.spanish_text, [featured_post_fixture(option.None)])
+    |> element.to_string
+
+  assert html |> string.contains("Entrada más reciente")
+  assert html |> string.contains("Leer entrada")
+  assert string.contains(html, "Entrada destacada") == False
+  assert string.contains(html, "Más entradas") == False
+  assert string.contains(html, "Ver Todos") == False
+  assert string.contains(html, "rs-list--stars") == False
+}
+
+pub fn more_posts_exclude_latest_and_featured_test() {
+  // The "Más entradas" list carries the entries left after both
+  // picks: with three posts exactly one remains — whichever of the
+  // two older entries the featured pick left behind — and the newest
+  // entry appears nowhere in the list.
+  let newest = nav_fixture("left-new", 10)
+  let middle = nav_fixture("left-mid", 20)
+  let oldest = nav_fixture("left-old", 30)
+
+  list.each(list.repeat(Nil, 5), fn(_) {
+    let html =
+      home.view(home.spanish_text, [newest, middle, oldest])
+      |> element.to_string
+
+    let assert Ok(#(_, after_more)) = string.split_once(html, "Más entradas")
+    assert string.contains(after_more, "Entrada left-new") == False
+    let listed_middle = after_more |> string.contains("Entrada left-mid")
+    let listed_oldest = after_more |> string.contains("Entrada left-old")
+    // Exactly one of the two older entries is listed.
+    assert listed_middle != listed_oldest
+    assert after_more |> string.contains("Ver Todos")
+  })
+}
+
+pub fn latest_heading_speaks_each_home_language_test() {
+  // Each home heads its lone post with its own "Entrada más reciente"
+  // label — es lists the default variant, the others their
+  // own-language ones — and no featured heading renders.
+  let cases = [
+    #(home.spanish_text, "Entrada más reciente", nav_fixture("lone-es", 10)),
+    #(home.english_text, "Latest post", index_test_variant(10, "en")),
+    #(home.japanese_text, "最新の記事", index_test_variant(10, "ja")),
+    #(
+      home.portuguese_text,
+      "Postagem mais recente",
+      index_test_variant(10, "pt"),
+    ),
+  ]
+  list.each(cases, fn(entry) {
+    let #(text, label, fixture) = entry
+    let html = home.view(text, [fixture]) |> element.to_string
+    assert html |> string.contains(label)
+    assert string.contains(html, text.featured_heading) == False
+  })
 }
 
 pub fn translated_home_pages_render_in_their_language_test() {
@@ -3133,8 +3275,9 @@ pub fn translated_home_lists_its_language_posts_test() {
 
   let html = home.view(home.english_text, all_posts) |> element.to_string
 
-  // Every en variant appears somewhere — the featured pick and the two
-  // listed entries, three rows like the Spanish home's.
+  // Every en variant appears somewhere — the latest row, the featured
+  // pick, and the one listed entry, three rows like the Spanish
+  // home's.
   list.each(["lang-a", "lang-b", "lang-c"], fn(slug) {
     assert html
       |> string.contains("href=\"https://ninjas.cl/blog/en/" <> slug <> "/\"")
@@ -3145,7 +3288,7 @@ pub fn translated_home_lists_its_language_posts_test() {
   assert string.contains(html, "https://ninjas.cl/blog/ja/lang-a/") == False
   assert string.contains(html, "https://ninjas.cl/blog/pt/lang-a/") == False
   let pieces = string.split(html, "<li>")
-  assert list.length(pieces) == 3
+  assert list.length(pieces) == 2
 }
 
 /// The same posts in another language: the variant records carry the

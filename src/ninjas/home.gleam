@@ -50,6 +50,7 @@ pub type HomeText {
     about_p3_close: String,
     posts_title: String,
     posts_intro: String,
+    recent_heading: String,
     featured_heading: String,
     read_button: String,
     more_heading: String,
@@ -103,6 +104,7 @@ pub const spanish_text = HomeText(
   about_p3_close: ".",
   posts_title: "Entradas del blog",
   posts_intro: "Un pequeño jardín para registrar nuestros experimentos, ideas y proyectos. De tonterías pasajeras a aplicaciones completas.",
+  recent_heading: "Entrada más reciente",
   featured_heading: "Entrada destacada",
   read_button: "Leer entrada",
   more_heading: "Más entradas",
@@ -157,6 +159,7 @@ pub const english_text = HomeText(
   about_p3_close: ".",
   posts_title: "Blog posts",
   posts_intro: "A small garden to record our experiments, ideas, and projects. From passing follies to complete applications.",
+  recent_heading: "Latest post",
   featured_heading: "Featured post",
   read_button: "Read post",
   more_heading: "More posts",
@@ -211,6 +214,7 @@ pub const japanese_text = HomeText(
   about_p3_close: "で見つけられます。",
   posts_title: "ブログ記事",
   posts_intro: "私たちの実験、アイデア、プロジェクトを記録する小さな庭。通りすがりの戯れから完全なアプリケーションまで。",
+  recent_heading: "最新の記事",
   featured_heading: "注目の記事",
   read_button: "記事を読む",
   more_heading: "他の記事",
@@ -264,6 +268,7 @@ pub const portuguese_text = HomeText(
   about_p3_close: ".",
   posts_title: "Postagens do blog",
   posts_intro: "Um pequeno jardim para registrar nossos experimentos, ideias e projetos. De bobagens passageiras a aplicações completas.",
+  recent_heading: "Postagem mais recente",
   featured_heading: "Postagem destacada",
   read_button: "Ler entrada",
   more_heading: "Mais entradas",
@@ -952,40 +957,62 @@ fn external_button(url: String, label: String, icon: String) -> Element(Nil) {
   )
 }
 
-/// The posts section's list: one entry featured and the rest listed.
-/// The featured entry is a build-time random pick among the page
-/// language's posts — the same `rand`-powered shuffle the post pages'
-/// random-entries list uses, so every build spotlights a fresh post —
-/// and "Más entradas" lists up to ten of the remaining entries, a
-/// fresh random sample each build.
+/// The posts section's list: the newest entry, one featured, and the
+/// rest listed. The newest entry heads the section as the "Entrada
+/// más reciente" row — blogatto hands the route views the posts sorted
+/// newest first, so it is the list's head. The featured entry is a
+/// build-time random pick among the entries after it — the same
+/// `rand`-powered shuffle the post pages' random-entries list uses,
+/// so every build spotlights a fresh post while the latest and featured
+/// rows never repeat one — and "Más entradas" lists up to ten of the
+/// remaining entries, a fresh random sample each build.
 fn post_list(text: HomeText, posts: List(Post(Nil))) -> Element(Nil) {
-  case list.first(site.shuffle(posts)) {
-    Error(Nil) ->
-      html.p([attribute.class("rs-note")], [element.text(text.empty_note)])
-    Ok(featured) ->
-      html.div([], [
-        html.h3(
-          [],
-          site.title_with_icon(
-            "/icons/win95/Star_32x32_4.png",
-            text.featured_heading,
-          ),
-        ),
-        featured_post(text, featured),
-        more_posts(
-          text,
-          list.filter(posts, fn(post) { post.slug != featured.slug }),
-        ),
-      ])
+  case posts {
+    [] -> html.p([attribute.class("rs-note")], [element.text(text.empty_note)])
+    [latest, ..rest] ->
+      case site.shuffle(rest) {
+        // A lone post: the latest row is the section's only one.
+        [] -> html.div([], [latest_post_heading(text), post_row(text, latest)])
+        [featured, ..] ->
+          html.div([], [
+            latest_post_heading(text),
+            post_row(text, latest),
+            html.h3(
+              [],
+              site.title_with_icon(
+                "/icons/win95/Star_32x32_4.png",
+                text.featured_heading,
+              ),
+            ),
+            post_row(text, featured),
+            more_posts(
+              text,
+              list.filter(rest, fn(post) { post.slug != featured.slug }),
+            ),
+          ])
+      }
   }
 }
 
-/// The featured post follows the Sobre nosotros structure: its figure
-/// fills a left column (the post's featured image, or the Ninjas logo
-/// placeholder) at natural proportions, with the text and the large
-/// icon-button on the right. The title link leads with the post's own
-/// title icon and the date with the calendar icon.
-fn featured_post(text: HomeText, post: Post(Nil)) -> Element(Nil) {
+/// The "Entrada más reciente" heading: the date-time icon leading the
+/// page-language label.
+fn latest_post_heading(text: HomeText) -> Element(Nil) {
+  html.h3(
+    [],
+    site.title_with_icon(
+      "/icons/win95/Timedate200_32x32_4.png",
+      text.recent_heading,
+    ),
+  )
+}
+
+/// A post row following the Sobre nosotros structure: the post's
+/// figure fills a left column (the post's featured image, or the
+/// Ninjas logo placeholder) at natural proportions, with the text and
+/// the large icon-button on the right. The title link leads with the
+/// post's own title icon and the date with the calendar icon. Both
+/// the latest and the featured entries render through it.
+fn post_row(text: HomeText, post: Post(Nil)) -> Element(Nil) {
   let date = site.format_date(post.date)
   html.article([attribute.class("rs-panel rs-panel--sunken")], [
     html.div([attribute.class("post__cols")], [
