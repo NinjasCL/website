@@ -121,7 +121,7 @@ pub fn draft_preview_blog_config_test() {
   assert config.rss_feeds == []
   assert config.sitemap == option.None
   assert config.robots == option.None
-  assert dict.keys(config.routes) == []
+  assert dict.keys(config.routes) == ["/"]
 
   let assert option.Some(post_config) = config.post_config
   assert post_config.paths == ["./drafts/mi-post"]

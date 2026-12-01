@@ -22,6 +22,8 @@ pub const production_url = "https://ninjas.cl/"
 
 pub const dev_url = "http://127.0.0.1:3000/"
 
+pub const preview_url = "http://127.0.0.1:4000/"
+
 pub const site_title = "Ninjas.cl"
 
 pub const site_description = "Ninjas es un grupo desarrollador de software experimental de Chile 🇨🇱. Participa en diversos proyectos tecnológicos, tales como videojuegos, software y otras actividades relacionadas. Ninjas.cl fue fundado en 2015 (¡11 años programando ❤️!) por @CLSource."
@@ -612,6 +614,33 @@ pub fn blog_redirect_view(code: String) -> Element(Nil) {
     html.body([], [
       element.text("🐸 "),
       html.a([attribute.href(target)], [element.text(text.heading)]),
+    ]),
+  ])
+}
+
+/// The draft preview landing page: redirect to the draft's default-language
+/// post so the preview server's root URL is useful. If the draft has no
+/// default variant, link the first available variant instead.
+pub fn preview_redirect_view(posts: List(Post(Nil))) -> Element(Nil) {
+  let target =
+    posts
+    |> list.find(fn(post) { post.language == option.None })
+    |> result.or(list.first(posts))
+    |> result.map(fn(post) { post.url })
+    |> result.unwrap("/")
+
+  html.html([attribute.lang(site_language)], [
+    html.head([], [
+      html.meta([attribute.charset("utf-8")]),
+      html.title([], "Draft preview — " <> site_title),
+      html.meta([
+        attribute.attribute("http-equiv", "Refresh"),
+        attribute.content("0; url=" <> target),
+      ]),
+    ]),
+    html.body([], [
+      element.text("🐸 "),
+      html.a([attribute.href(target)], [element.text("Abrir borrador")]),
     ]),
   ])
 }

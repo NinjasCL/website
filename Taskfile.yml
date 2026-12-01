@@ -123,9 +123,15 @@ tasks:
     cmds:
       - gleam run -m drafts -- {{.CLI_ARGS}}
 
+  images.featured:
+    aliases: [f]
+    desc: Download a Commons image as a post's featured image (latest draft by default; --blog targets a published post; --force skips the prompt)
+    cmds:
+      - gleam run -m tools/featured -- {{.CLI_ARGS}}
+
   draft.preview:
     aliases: [dp]
-    desc: Preview one draft with live reload at http://127.0.0.1:4000
+    desc: Preview one draft with live reload at http://127.0.0.1:4000 (defaults to latest draft)
     cmds:
       - gleam run -m preview_local -- {{.CLI_ARGS}}
 

@@ -12,7 +12,7 @@ pub fn main() {
     Error(error) -> io.println_error(drafts.describe_error(error))
     Ok(slug) ->
       case
-        blog.preview(site.dev_url, drafts.draft_path(slug))
+        blog.preview(site.preview_url, drafts.draft_path(slug))
         |> dev.new()
         |> dev.build_command("gleam run -m preview -- " <> slug)
         |> dev.live_reload(True)

@@ -150,6 +150,109 @@ class OptimizerTestCase(unittest.TestCase):
             self.assertEqual(rendered.size, (1280, 720))
             self.assertEqual(rendered.convert("RGB").getpixel((640, 360)), (255, 0, 0))
 
+    def test_cover_command_renders_an_explicit_derivative(self) -> None:
+        original = self.root / "blog" / "story" / "featured.jpg"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(encoded_image("JPEG", size=(64, 48)))
+        derivative = original.with_name("cover-1280x720.jpg")
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = optimize.cover_command([str(original), str(derivative)])
+
+        self.assertEqual(code, 0)
+        with Image.open(derivative) as rendered:
+            self.assertEqual(rendered.size, optimize.COVER_SIZE)
+        self.assertIn("cover-1280x720.jpg", output.getvalue())
+
+    def test_cover_command_defaults_to_the_conventional_derivative(self) -> None:
+        original = self.root / "blog" / "story" / "cover.png"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(encoded_image("PNG", size=(64, 48)))
+
+        optimize.cover_command([str(original)])
+
+        with Image.open(original.with_name("cover-1280x720.png")) as rendered:
+            self.assertEqual(rendered.size, optimize.COVER_SIZE)
+
+    def test_cover_command_rejects_unsupported_images(self) -> None:
+        original = self.root / "blog" / "story" / "notes.txt"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"not an image")
+
+        with self.assertRaises(ValueError):
+            optimize.cover_command([str(original)])
+
+    def test_resize_command_shrinks_to_the_target_width(self) -> None:
+        original = self.root / "blog" / "story" / "featured.jpg"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(encoded_image("JPEG", size=(128, 64)))
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = optimize.resize_command([str(original), "64"])
+
+        self.assertEqual(code, 0)
+        derivative = original.with_name("featured-64x32.jpg")
+        with Image.open(derivative) as rendered:
+            self.assertEqual(rendered.size, (64, 32))
+        self.assertIn("featured-64x32.jpg", output.getvalue())
+
+    def test_resize_command_never_upscales(self) -> None:
+        original = self.root / "blog" / "story" / "featured.png"
+        original.parent.mkdir(parents=True)
+        source_bytes = encoded_image("PNG", size=(64, 48))
+        original.write_bytes(source_bytes)
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            optimize.resize_command([str(original), "1280"])
+
+        derivative = original.with_name("featured-64x48.png")
+        self.assertEqual(derivative.read_bytes(), source_bytes)
+        with Image.open(derivative) as rendered:
+            self.assertEqual(rendered.size, (64, 48))
+
+    def test_resize_command_writes_the_name_prefix(self) -> None:
+        original = self.root / "blog" / "story" / "download.jpg"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(encoded_image("JPEG", size=(128, 64)))
+
+        prefix = original.with_name("featured")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = optimize.resize_command(
+                [str(original), "64", "--name-prefix", str(prefix)]
+            )
+
+        self.assertEqual(code, 0)
+        with Image.open(original.with_name("featured-64x32.jpg")) as rendered:
+            self.assertEqual(rendered.size, (64, 32))
+        self.assertIn("featured-64x32.jpg", output.getvalue())
+
+    def test_resize_keeps_gif_animation_and_bytes(self) -> None:
+        source_bytes = animated_gif()
+
+        resized_bytes, width, height = optimize.render_resize_bytes(
+            source_bytes, "GIF", 8
+        )
+
+        self.assertEqual((width, height), (16, 16))
+        self.assertEqual(resized_bytes, source_bytes)
+
+    def test_resize_of_svg_reports_its_intrinsic_size(self) -> None:
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+            '<rect width="200" height="100" fill="#00ff00"/></svg>'
+        )
+
+        resized_bytes, width, height = optimize.render_resize_bytes(
+            svg.encode("utf-8"), "SVG", 1280
+        )
+
+        self.assertEqual((width, height), (200, 100))
+        self.assertEqual(resized_bytes, svg.encode("utf-8"))
+
     def test_remote_references_are_localized_once(self) -> None:
         cover_url = "https://example.org/pictures/cover.png"
         inline_url = "https://example.org/pictures/diagram.png"

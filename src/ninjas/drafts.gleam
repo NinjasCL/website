@@ -20,6 +20,8 @@ pub type Error {
   InvalidArguments(reason: String)
   InvalidSlug(slug: String)
   DraftAlreadyExists(slug: String)
+  NoDraftsFound
+  CouldNotReadDrafts(reason: simplifile.FileError)
   CouldNotPrepareDirectory(path: String, reason: simplifile.FileError)
   CouldNotWrite(path: String, reason: simplifile.FileError)
 }
@@ -72,13 +74,68 @@ pub fn create_from_arguments(arguments: List(String)) -> Result(String, Error) {
   }
 }
 
-/// Resolve the one draft slug accepted by the preview commands.
+/// Resolve the draft slug accepted by the preview commands. With no
+/// argument, pick the most recently modified draft in `drafts/`.
 pub fn preview_from_arguments(
   arguments: List(String),
 ) -> Result(String, Error) {
   case arguments {
+    [] -> most_recent_draft("./drafts")
     [slug] -> validate_slug(slug)
-    _ -> Error(InvalidArguments("usage: task draft.preview -- <slug>"))
+    _ -> Error(InvalidArguments("usage: task draft.preview -- [slug]"))
+  }
+}
+
+/// Pick the most recently modified draft directory. The source file's mtime
+/// is used when available so edits move a draft to the top; the directory
+/// mtime is the fallback for drafts that only contain assets.
+pub fn most_recent_draft(directory: String) -> Result(String, Error) {
+  use entries <- result.try(
+    simplifile.read_directory(directory)
+    |> result.map_error(CouldNotReadDrafts),
+  )
+  let drafts =
+    entries
+    |> list.filter_map(fn(entry) { draft_candidate(directory, entry) })
+
+  case drafts {
+    [] -> Error(NoDraftsFound)
+    [first, ..rest] ->
+      Ok(
+        list.fold(rest, first, fn(current, candidate) {
+          case candidate.mtime >= current.mtime {
+            True -> candidate
+            False -> current
+          }
+        }).slug,
+      )
+  }
+}
+
+type DraftCandidate {
+  DraftCandidate(slug: String, mtime: Int)
+}
+
+fn draft_candidate(
+  drafts_directory: String,
+  entry: String,
+) -> Result(DraftCandidate, Nil) {
+  let path = drafts_directory <> "/" <> entry
+  case simplifile.is_directory(path) |> result.unwrap(False) {
+    False -> Error(Nil)
+    True -> {
+      use slug <- result.try(validate_slug(entry) |> result.replace_error(Nil))
+      let source = path <> "/index.djot"
+      let mtime = case simplifile.file_info(source) {
+        Ok(info) -> info.mtime_seconds
+        Error(_) ->
+          case simplifile.file_info(path) {
+            Ok(info) -> info.mtime_seconds
+            Error(_) -> 0
+          }
+      }
+      Ok(DraftCandidate(slug: slug, mtime: mtime))
+    }
   }
 }
 
@@ -124,6 +181,9 @@ pub fn describe_error(error: Error) -> String {
       <> slug
       <> "': use lowercase letters, digits, and hyphens"
     DraftAlreadyExists(slug) -> "draft already exists: drafts/" <> slug
+    NoDraftsFound -> "no drafts found in drafts/"
+    CouldNotReadDrafts(reason) ->
+      "could not read drafts/: " <> simplifile.describe_error(reason)
     CouldNotPrepareDirectory(path, reason) ->
       "could not prepare " <> path <> ": " <> simplifile.describe_error(reason)
     CouldNotWrite(path, reason) ->

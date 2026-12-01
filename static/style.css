@@ -264,6 +264,24 @@ html[data-rs-theme="cosmic"] {
   border-radius: 3px;
 }
 
+/* The featured figure the featured-image tool writes at the top of a
+   post body: the post's featured-<width>x<height> derivative fills the
+   content column at its natural proportions, and the attribution quote
+   below it reads as a small muted caption — the Commons name linked to
+   the file page and the license to its own page when it has one. */
+.post-body img.post-figure {
+  width: 100%;
+  height: auto;
+}
+
+.post-body .post-figure-caption {
+  margin: 0 0 var(--rs-space-3) 0;
+  padding: 0 0 0 var(--rs-space-3);
+  border-inline-start: 3px ridge var(--rs-bevel-face);
+  color: var(--rs-text-muted);
+  font-size: var(--rs-font-size-3);
+}
+
 /* Content embeds: the full OpenGraph card of the old site's
    `tags/embed.html` — site name, title, and description in a text
    column beside the target's image, framed in the site's dashed

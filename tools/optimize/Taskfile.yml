@@ -25,6 +25,18 @@ tasks:
     cmds:
       - uv run --project "{{.TASKFILE_DIR}}" python -m unittest discover -s "{{.TASKFILE_DIR}}/tests" -v
 
+  cover:
+    desc: Render the 1280x720 cover derivative of one image
+    deps: [install]
+    cmds:
+      - uv run --project "{{.TASKFILE_DIR}}" python "{{.TASKFILE_DIR}}/optimize.py" cover {{.CLI_ARGS}}
+
+  resize:
+    desc: Render the width-capped proportional derivative of one image
+    deps: [install]
+    cmds:
+      - uv run --project "{{.TASKFILE_DIR}}" python "{{.TASKFILE_DIR}}/optimize.py" resize {{.CLI_ARGS}}
+
   check:
     desc: Verify no image work is pending
     deps: [install]

@@ -11,7 +11,9 @@ pub fn main() {
   case drafts.command_line_arguments() |> drafts.preview_from_arguments {
     Error(error) -> io.println_error(drafts.describe_error(error))
     Ok(slug) ->
-      case blogatto.build(blog.preview(site.dev_url, drafts.draft_path(slug))) {
+      case
+        blogatto.build(blog.preview(site.preview_url, drafts.draft_path(slug)))
+      {
         Ok(Nil) -> io.println("Preview built in ./.preview for draft: " <> slug)
         Error(error) ->
           io.println_error(

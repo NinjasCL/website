@@ -158,11 +158,13 @@ pub fn new(site_url: String) -> config.Config(Nil) {
 
 /// Build a draft preview outside the published catalog. The selected draft
 /// directory is the only post source, so blogatto renders its djot variants
-/// with the site's own templates and components. No routes, feeds, sitemap,
-/// or robots are registered: this build exists only to preview one draft.
+/// with the site's own templates and components. No feeds, sitemap, or
+/// robots are registered: this build exists only to preview one draft. A
+/// root route redirects to the draft so the preview server has a landing page.
 pub fn preview(site_url: String, draft_path: String) -> config.Config(Nil) {
   config.new(site_url)
   |> config.output_dir("./.preview")
   |> config.static_dir("./static")
   |> config.post(post_config(draft_path))
+  |> config.route("/", site.preview_redirect_view)
 }

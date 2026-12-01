@@ -285,6 +285,39 @@ def render_svg_cover_bytes(data: bytes) -> bytes:
     return render_cover_bytes(rendered, "PNG")
 
 
+def render_resize_bytes(
+    data: bytes, image_format: str, target_width: int
+) -> tuple[bytes, int, int]:
+    """A proportionally resized copy of ``data`` capped at ``target_width``.
+
+    Nothing is ever upscaled: images no wider than the target keep their
+    own dimensions — and their bytes, so GIF animation stays intact —
+    while wider raster images shrink to the target width at their natural
+    aspect ratio. An SVG reports the intrinsic size of its viewBox or
+    width/height and keeps its vector bytes.
+    """
+    if target_width < 1:
+        raise ValueError("the target width must be a positive number of pixels")
+    if image_format == "SVG":
+        width, height = parse_svg_size(data.decode("utf-8"))
+        return data, max(1, round(width)), max(1, round(height))
+    with Image.open(io.BytesIO(data)) as image:
+        image.load()
+        width, height = image.size
+        if image_format == "GIF" or width <= target_width:
+            return data, width, height
+        source = image
+        if source.mode not in ("RGB", "RGBA"):
+            has_alpha = "A" in source.getbands() or "transparency" in source.info
+            source = source.convert("RGBA" if has_alpha else "RGB")
+        resized_height = max(1, round(height * target_width / width))
+        resized = source.resize(
+            (target_width, resized_height),
+            resample=Image.Resampling.LANCZOS,
+        )
+        return encode_image(resized, image_format), target_width, resized_height
+
+
 def post_files(root: Path) -> list[Path]:
     return sorted((root / "blog").glob("*/index*.djot"))
 
@@ -555,12 +588,87 @@ def print_summary(stats: Stats, *, check_only: bool) -> None:
         print(f"Skipped already-optimized images: {stats.skipped}")
 
 
+def cover_command(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="optimize.py cover",
+        description="Render the 1280x720 center-crop cover derivative of one image.",
+    )
+    parser.add_argument("original", type=Path, help="the source image to crop")
+    parser.add_argument(
+        "derivative",
+        type=Path,
+        nargs="?",
+        help="output path (default: <stem>-1280x720.<ext> beside the source)",
+    )
+    arguments = parser.parse_args(argv)
+
+    original = arguments.original
+    image_format = format_for_path(original)
+    if image_format is None and original.suffix.lower() != ".svg":
+        raise ValueError(f"unsupported image type: {original.name}")
+    derivative = arguments.derivative or cover_derivative_path(original)
+    cover_bytes = render_cover_bytes(original.read_bytes(), image_format or "SVG")
+    atomic_write_bytes(derivative, cover_bytes)
+    print(f"cover: {derivative}")
+    return 0
+
+
+def resize_command(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="optimize.py resize",
+        description="Render a proportionally resized derivative capped at a width.",
+    )
+    parser.add_argument("original", type=Path, help="the source image to resize")
+    parser.add_argument("width", type=int, help="the maximum width in pixels")
+    parser.add_argument(
+        "--name-prefix",
+        type=Path,
+        default=None,
+        help="write <name-prefix>-<width>x<height>.<ext> "
+        "(default: <stem>-<width>x<height>.<ext> beside the source)",
+    )
+    arguments = parser.parse_args(argv)
+
+    original = arguments.original
+    image_format = format_for_path(original)
+    if image_format is None and original.suffix.lower() != ".svg":
+        raise ValueError(f"unsupported image type: {original.name}")
+    resized_bytes, width, height = render_resize_bytes(
+        original.read_bytes(), image_format or "SVG", arguments.width
+    )
+    base = (
+        arguments.name_prefix
+        if arguments.name_prefix is not None
+        else original.with_name(original.stem)
+    )
+    derivative = base.with_name(
+        f"{base.name}-{width}x{height}{original.suffix.lower()}"
+    )
+    atomic_write_bytes(derivative, resized_bytes)
+    print(f"resize: {derivative}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    if arguments[:1] == ["cover"]:
+        try:
+            return cover_command(arguments[1:])
+        except Exception as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+    if arguments[:1] == ["resize"]:
+        try:
+            return resize_command(arguments[1:])
+        except Exception as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=REPOSITORY_ROOT)
     parser.add_argument("--check", action="store_true", help="report pending work without writing")
     parser.add_argument("--dry-run", action="store_true", help="alias for --check with exit 0")
-    arguments = parser.parse_args(argv)
+    arguments = parser.parse_args(arguments)
 
     try:
         stats = run(arguments.root, check_only=arguments.check or arguments.dry_run)

@@ -25,6 +25,19 @@ implemented:
   generates one `qiita.toml` for the most recent Japanese post; a positional
   selector chooses one post and `--all` opts into the whole catalog. `--publish`
   sends an already-generated file using `QIITA_TOKEN` read from `.env`.
+- `src/tools/featured.gleam` — featured-image command. It downloads a
+  Wikimedia Commons image — a random picture of the day by default, a file
+  search with `--search WORDS`, or one exact image with `--url URL` — into a
+  post directory as the width-capped `featured-<W>x<H>.<ext>` (at most 1280
+  pixels wide, proportions kept) plus the 1280x720 center-crop cover
+  `cover-1280x720.<ext>`, both rendered by the tools/optimize pipeline, then
+  updates `featured_image` and the `featured_image_meta` attribution string in
+  every djot variant and opens the default variant's body with the figure and
+  its attribution. The target defaults to the most recently modified draft
+  (`--blog` scopes it to the published posts), and replacing images from an
+  earlier run asks first unless `--force` is given.
+- `src/featured_ffi.erl` — Erlang shim exposing shell command output and one
+  standard-input line to the featured-image command.
 - `src/drafts.gleam` — draft creation command; derives a slug from the title
   unless an explicit slug is supplied.
 - `src/ninjas/drafts.gleam` — slug validation, draft paths, frontmatter creation,
@@ -84,6 +97,8 @@ src/ninjas/extra_pages.gleam Root-level 404.html writer (outside blogatto routes
 src/ninjas/publishers.gleam  `publisher` frontmatter tag and destination rules
 src/qiita.gleam              Qiita publisher: generate/publish Japanese variants
 src/qiita_ffi.erl            Erlang shim for CLI arguments and environment variables
+src/tools/featured.gleam     Featured-image command: a Commons image as a post's cover
+src/featured_ffi.erl         Erlang shim for shell commands and stdin reads
 test/ninjas_test.gleam       gleeunit entrypoint; test functions end with `_test`
 test/publishers_test.gleam   Publisher tag parsing and destination rules
 test/qiita_test.gleam        Qiita conversion, selection, and request tests
@@ -129,8 +144,10 @@ gleam run -m qiita -- --all            # Generate qiita.toml for every Japanese 
 gleam run -m qiita -- --publish        # Publish the generated file(s) with QIITA_TOKEN
 gleam run -m ninjas/local   # Start the live-reload dev server at http://127.0.0.1:3000
 gleam run -m drafts -- "Title" [slug]  # Create a draft with a generated or explicit slug
-gleam run -m preview -- <slug>         # Build one draft into ./.preview
-gleam run -m preview_local -- <slug>   # Preview one draft with live reload on port 4000
+gleam run -m preview -- [slug]         # Build one draft into ./.preview (defaults to the latest draft)
+gleam run -m preview_local -- [slug]   # Preview one draft with live reload on port 4000 (defaults to the latest)
+gleam run -m tools/featured -- [post] [--blog] [--force] [--search WORDS | --url URL]
+                                      # Download a Commons image as a post's featured image
 gleam test                  # Run tests
 gleam format src test       # Format all source and test files
 gleam format --check src test  # Verify formatting (used by CI)
@@ -143,15 +160,18 @@ task qiita [POST]            # Generate qiita.toml for a post (latest by default
 task qiita.publish [POST]    # Publish a generated qiita.toml (latest by default)
 task translate [POST]        # Translate the latest post, or one post, to en/ja/pt with OpenCode
 task draft -- "Title" [slug] # Create a draft from a title and optional explicit slug
-task draft.preview -- <slug> # Preview one draft with live reload at http://127.0.0.1:4000
+task draft.preview -- [slug] # Preview one draft with live reload at http://127.0.0.1:4000 (defaults to the latest draft)
 task draft.publish -- <slug> # Translate and promote a draft into blog/<slug>
+task images.featured [POST] [--search WORDS | --url URL] [--blog] [--force]
+                              # Download a Commons image as a post's featured image
 task dev                     # Clean dist/ and start the live server
 task upload                  # Optimize, build, and upload changed dist/ files over SFTP
 ```
 
 Aliases: `task s` (setup), `task b` (build), `task o` (optimize), `task q` (qiita),
 `task qp` (qiita.publish), `task n` (draft), `task dp` (draft.preview),
-`task promote` (draft.publish), `task t` (translate), `task d` (dev), `task u` (upload).
+`task promote` (draft.publish), `task t` (translate), `task f` (images.featured),
+`task d` (dev), `task u` (upload).
 
 ## Conventions
 
@@ -206,7 +226,15 @@ Aliases: `task s` (setup), `task b` (build), `task o` (optimize), `task q` (qiit
 - `tools/optimize/` uses Python 3.14+ and Pillow. Its nested Taskfile installs
   pinned dependencies with `uv`, runs the tool, and runs the Python tests:
   `task -d tools/optimize test`, `task -d tools/optimize check`, and
-  `task -d tools/optimize dry-run`.
+  `task -d tools/optimize dry-run`. A single image's 1280x720 cover derivative
+  can be rendered on demand with
+  `task -d tools/optimize cover -- ORIGINAL [DERIVATIVE]` — the same
+  center-crop the catalog run writes, reused by `task images.featured` — and a
+  width-capped proportional derivative with
+  `task -d tools/optimize resize -- ORIGINAL WIDTH [--name-prefix PREFIX]`,
+  which writes `PREFIX-<W>x<H>.<ext>` with the rendered size, never upscales,
+  and keeps SVG bytes vector; `task images.featured` uses it for the
+  `featured-<W>x<H>.<ext>` body figure.
 - The tool downloads remote post images into `blog/<slug>/`, optimizes every
   supported raster image under `blog/` in place, and writes
   `<stem>-1280x720.<ext>` center-cropped cover derivatives. `featured_image`
@@ -225,7 +253,10 @@ Aliases: `task s` (setup), `task b` (build), `task o` (optimize), `task q` (qiit
   `/img/Ninjas.png` when absent. Optimized posts point it at a post-local
   `<stem>-1280x720.<ext>` derivative; the uncropped original stays beside it
   for inline figures. Every post image is served from `blog/`, not an external
-  host.
+  host. `task images.featured` (alias `f`) lands a Wikimedia Commons image as
+  the width-capped `featured-<W>x<H>.<ext>` derivative plus the
+  `cover-1280x720.<ext>` cover, points `featured_image` at the cover, and
+  opens the default variant's body with the figure and its attribution.
 - Language variants are `index-{lang}.djot` files beside the default
   `index.djot`: Spanish (`index.djot`) is human-written and default
   (`language: None`); English (`index-en.djot`), Japanese
@@ -251,6 +282,13 @@ Aliases: `task s` (setup), `task b` (build), `task o` (optimize), `task q` (qiit
   the browser closes the `<details>` empty. Copy post-adjacent files
   flat into the post directory (blogatto serves them at the post's URL
   by base name), and preserve the original publication date.
+- `featured_image_meta` is an optional frontmatter string a post carries
+  beside `featured_image` when its cover comes from outside the site: one
+  JSON object with the image's `title`, its source `url` (the Commons file
+  page), the `author`, the `license`, and the license's own `license_url`
+  when known — written as a single-quoted JSON string so blogatto's
+  frontmatter parser keeps it whole. `task images.featured` records it
+  automatically from the Commons API; unknown fields read "Desconocido".
 - Fenced code blocks tagged with one of smalto's default languages
   (```go, ```elixir, …) are highlighted at build time: djot blocks reach
   the site's custom content-block component (`src/ninjas/highlight.gleam`),
