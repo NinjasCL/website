@@ -391,6 +391,7 @@ pub fn view(text: HomeText, posts: List(Post(Nil))) -> Element(Nil) {
         nav: text.nav,
         home_url: text.path,
         on_home: True,
+        on_blog: False,
         cover: option.None,
         children: [home_hero(text), marquee(text)],
       ),

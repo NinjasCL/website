@@ -1311,6 +1311,39 @@ pub fn blog_index_navbar_speaks_its_language_test() {
   assert pt_nav |> string.contains("Nosotros") == False
 }
 
+pub fn navbar_marks_the_blog_link_on_blog_pages_test() {
+  // Inside the blog section — the default index, a language index, and
+  // a post page — the navbar's blog link carries the current-page
+  // marker (retrostrap's sunken link) and the home link does not; the
+  // home view marks only its home link, and the not-found page marks
+  // nothing at all.
+  let es = site.blog_index_view(1)(index_test_posts()) |> element.to_string
+  assert es
+    |> string.contains("<a aria-current=\"page\" href=\"/blog\">")
+  assert string.contains(es, "<a aria-current=\"page\" href=\"/\">") == False
+
+  let en = site.language_blog_index_view("en", 1)([]) |> element.to_string
+  assert en
+    |> string.contains("<a aria-current=\"page\" href=\"/blog\">")
+  assert string.contains(en, "<a aria-current=\"page\" href=\"/\">") == False
+
+  let post =
+    site.post_template(featured_post_fixture(option.None), [])
+    |> element.to_string
+  assert post
+    |> string.contains("<a aria-current=\"page\" href=\"/blog\">")
+  assert string.contains(post, "<a aria-current=\"page\" href=\"/\">") == False
+
+  let home_html = home.view(home.spanish_text, []) |> element.to_string
+  assert string.contains(home_html, "<a aria-current=\"page\" href=\"/blog\">")
+    == False
+  assert home_html
+    |> string.contains("<a aria-current=\"page\" href=\"/\">")
+
+  let not_found = site.not_found_view() |> element.to_string
+  assert string.contains(not_found, "aria-current") == False
+}
+
 pub fn blog_index_pagination_uses_post_navigation_hands_test() {
   // The pagination buttons point with the same Win95 hand as the post
   // navigation buttons, rotated the same quarter turns: left for the
@@ -2338,12 +2371,15 @@ pub fn post_template_renders_masthead_test() {
   assert html |> string.contains("masthead masthead--cover")
   assert html |> string.contains("background-image:url(/img/Ninjas.png);")
   // Only the navbar rides the cover: no hero logo, no "忍者 開発者" site
-  // title, no marquee — and no current-page marker off the home page.
+  // title, no marquee — and the blog link carries the current-page
+  // marker (retrostrap's sunken state), the home link staying unmarked.
   assert string.contains(html, "hero__logo") == False
   assert string.contains(html, "忍者 開発者") == False
   assert string.contains(html, "site-header") == False
   assert string.contains(html, "rs-marquee") == False
-  assert string.contains(html, "aria-current") == False
+  assert html
+    |> string.contains("<a aria-current=\"page\" href=\"/blog\">")
+  assert string.contains(html, "<a aria-current=\"page\" href=\"/\">") == False
 
   // With a featured image, the cover is that image.
   let covered =

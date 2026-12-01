@@ -136,6 +136,7 @@ pub fn post_template(
         nav: nav_labels,
         home_url: "/",
         on_home: False,
+        on_blog: True,
         cover: option.Some(featured_image(post)),
         children: [],
       ),
@@ -376,6 +377,7 @@ fn blog_index_page(
         nav: text.nav,
         home_url: "/",
         on_home: False,
+        on_blog: True,
         cover: option.None,
         children: [],
       ),
@@ -996,10 +998,11 @@ fn take_at(entries: List(a), index: Int) -> Result(#(a, List(a)), Nil) {
 const not_found_message = "La página que buscabas está en otro castillo"
 
 /// The not-found (404) page: the shared navbar, the Sad Mac and its
-/// message in one sunken panel, and the site footer. The page treats
-/// itself as a non-home page — the navbar's section links point at the
-/// home page and "Inicio" carries no current-page marker. Shipped at the
-/// output root as `404.html`, the static-host error-page convention.
+/// message in one sunken panel, and the site footer. The page belongs to
+/// no site section — the navbar's section links point at the home page
+/// and neither "Inicio" nor "Blog" carries a current-page marker.
+/// Shipped at the output root as `404.html`, the static-host error-page
+/// convention.
 pub fn not_found_view() -> Element(Nil) {
   page(
     title: "404 — " <> site_title,
@@ -1012,6 +1015,7 @@ pub fn not_found_view() -> Element(Nil) {
         nav: nav_labels,
         home_url: "/",
         on_home: False,
+        on_blog: False,
         cover: option.None,
         children: [],
       ),
@@ -1094,14 +1098,17 @@ pub const copyright_rights_en = "All rights and lefts preserved"
 /// The site masthead chrome: the shared navbar plus the hero elements chosen
 /// by the page, styled as a classic web masthead. `nav` carries the labels
 /// in the rendered page's language and `home_url` the current home's URL —
-/// the navbar's home-link target, marked the current page when `on_home`.
-/// `cover` fills the masthead's whole area with a background image — the
-/// single post template's header image — instead of adding hero elements;
+/// the navbar's home-link target, marked the current page when `on_home`;
+/// `on_blog` marks the blog link instead, on the blog index and post
+/// pages where the reader is inside the blog section. `cover` fills the
+/// masthead's whole area with a background image — the single post
+/// template's header image — instead of adding hero elements;
 /// `option.None` renders the plain masthead.
 pub fn masthead(
   nav nav: NavLabels,
   home_url home_url: String,
   on_home on_home: Bool,
+  on_blog on_blog: Bool,
   cover cover: option.Option(String),
   children children: List(Element(Nil)),
 ) -> Element(Nil) {
@@ -1113,17 +1120,31 @@ pub fn masthead(
     ]
     option.None -> [attribute.id("masthead"), attribute.class("masthead")]
   }
-  html.header(attributes, [site_nav(nav, home_url, on_home), ..children])
+  html.header(attributes, [
+    site_nav(nav, home_url, on_home, on_blog),
+    ..children
+  ])
 }
 
 /// The primary navigation, shared by every page, labeled in the rendered
 /// page's language. Section links stay in-page anchors on the home pages;
 /// from anywhere else they point at the default home page so they keep
-/// resolving.
-fn site_nav(nav: NavLabels, home_url: String, on_home: Bool) -> Element(Nil) {
+/// resolving. The current-page marker — retrostrap's sunken link — rides
+/// the home link on the home pages and the blog link on the blog index
+/// and post pages, so exactly the section the page belongs to is marked.
+fn site_nav(
+  nav: NavLabels,
+  home_url: String,
+  on_home: Bool,
+  on_blog: Bool,
+) -> Element(Nil) {
   let home_attributes = case on_home {
     True -> [attribute.href(home_url), attribute.aria_current("page")]
     False -> [attribute.href(home_url)]
+  }
+  let blog_attributes = case on_blog {
+    True -> [attribute.href("/blog"), attribute.aria_current("page")]
+    False -> [attribute.href("/blog")]
   }
   html.nav(
     [
@@ -1136,7 +1157,7 @@ fn site_nav(nav: NavLabels, home_url: String, on_home: Bool) -> Element(Nil) {
         title_with_icon("/icons/win95/Desktop_32x32_4.png", nav.home),
       ),
       html.a(
-        [attribute.href("/blog")],
+        blog_attributes,
         title_with_icon("/icons/win95/Notepad_32x32_4.png", nav.blog),
       ),
       html.a(
