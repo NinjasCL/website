@@ -1124,6 +1124,30 @@ pub fn blog_redirect_view_test() {
   })
 }
 
+pub fn blog_redirect_view_background_test() {
+  // The landing page carries the site background inline — the cosmic body
+  // rule from static/style.css with its no-JavaScript fallback values (the
+  // macOS 9 128 tile under the 35% purple tint) — so the redirect reads as
+  // the site without loading a single stylesheet. The style.css assertions
+  // pin the declarations the inline copy must stay in sync with.
+  let assert Ok(site_css) = simplifile.read("./static/style.css")
+  let html = site.blog_redirect_view("es") |> element.to_string
+
+  assert string.contains(html, "<style>body {")
+  assert string.contains(html, "background-color: #330066")
+  assert string.contains(
+    html,
+    "linear-gradient(rgba(102, 0, 153, 0.35), rgba(102, 0, 153, 0.35))",
+  )
+  assert string.contains(html, "url(\"/patterns/macos9/128.png\")")
+  assert string.contains(site_css, "background-color: #330066")
+  assert string.contains(site_css, "--pattern-tint: rgba(102, 0, 153, 0.35)")
+  assert string.contains(
+    site_css,
+    "--random-pattern: url(\"/patterns/macos9/128.png\")",
+  )
+}
+
 pub fn static_htaccess_blog_redirect_rules_test() {
   // Apache rules are the primary redirect; the generated fallback pages
   // remain for hosts that ignore .htaccess.

@@ -591,11 +591,29 @@ fn pagination_nav(
   )
 }
 
+/// The blog landing pages' inline background: the same cosmic body rule
+/// `static/style.css` gives every site page — `html[data-rs-theme="cosmic"]
+/// body` — with its `:root` fallback values substituted: the macOS 9 128
+/// tile (`--random-pattern` before `background.js` runs) under the 35%
+/// purple tint (`--pattern-tint`). Inlined, the redirect reads as the site
+/// without loading its stylesheets or the random-tile script; keep it in
+/// sync with the rule in `static/style.css`.
+const blog_redirect_background_css = "body {
+  background-color: #330066;
+  background-image:
+    linear-gradient(rgba(102, 0, 153, 0.35), rgba(102, 0, 153, 0.35)),
+    url(\"/patterns/macos9/128.png\");
+  background-repeat: repeat, repeat;
+  background-attachment: fixed, fixed;
+}"
+
 /// A blog landing fallback: the old site's URL contract in each language —
 /// a meta-refresh straight to that language's first index page, with a plain
 /// link for clients that skip it, so the canonical URL resolves without a
 /// duplicate copy of the list. Apache serves the real redirect first; this
-/// page covers hosts that ignore the shipped `.htaccess`.
+/// page covers hosts that ignore the shipped `.htaccess`. The head carries
+/// the site background inline, so the flash before the refresh — and the
+/// fallback link for clients that skip it — sit on the familiar cosmic tile.
 pub fn blog_redirect_view(code: String) -> Element(Nil) {
   let text = blog_index_text(code)
   let target = "/" <> blog_index_path(text.code, 1)
@@ -612,6 +630,7 @@ pub fn blog_redirect_view(code: String) -> Element(Nil) {
         attribute.name("description"),
         attribute.content(text.description),
       ]),
+      html.style([], blog_redirect_background_css),
     ]),
     html.body([], [
       element.text("🐸 "),

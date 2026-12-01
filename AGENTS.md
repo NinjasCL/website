@@ -11,7 +11,21 @@ implemented:
 - `src/site.gleam` — site identity, shared chrome (layout, masthead, navbar,
   footer, icon helpers), and the non-home views: the single post page
   (masthead cover, language options row, machine-translation and staleness
-  warnings), the blog index, and the 404 page.
+  warnings), the blog index, the `/blog` landing redirects, and the 404
+  page.
+- The `/blog` landing pages — `dist/blog/index.html` and its
+  `dist/blog/{lang}/index.html` siblings, rendered by
+  `site.blog_redirect_view` in `src/site.gleam` and registered by
+  `src/ninjas/blog_pages.gleam` — are redirect fallbacks that keep the old
+  site's URL contract: Apache's 301 rules in `static/.htaccess` serve
+  first, and the page's meta-refresh plus a plain link only covers hosts
+  that ignore `.htaccess`. A redirect must load fast, so keep the page
+  lean — no stylesheets, scripts, fonts, or OpenGraph suite; its single
+  flourish is one inline `<style>` carrying the site background (the
+  cosmic body rule from `static/style.css` with the no-JavaScript fallback
+  tile, kept in sync by hand and pinned by
+  `blog_redirect_view_background_test`). Anything beyond the refresh meta,
+  the fallback link, and that inline background needs a strong reason.
 - `src/ninjas/home.gleam` — the home page: hero, marquee, and the about,
   posts, projects, books, games, and banner-wall sections.
 - `src/ninjas.gleam` — production build entrypoint; writes the site to `dist/`.
@@ -94,6 +108,7 @@ src/site.gleam               Site identity, shared chrome, and the post/blog/404
 src/ninjas.gleam             Production build entrypoint (writes ./dist)
 src/dev.gleam                Dev-URL build entrypoint (used by the live server)
 src/ninjas/blog.gleam        Shared blogatto configuration (posts, feeds, sitemap, robots)
+src/ninjas/blog_pages.gleam  Paginated /blog index routes and the lean landing redirects
 src/ninjas/home.gleam        The home page (hero, sections, showcase cards, banner wall)
 src/ninjas/local.gleam       Live-reload dev server at http://127.0.0.1:3000
 src/ninjas/extra_pages.gleam Root-level 404.html writer (outside blogatto routes)
@@ -210,8 +225,10 @@ Aliases: `task s` (setup), `task b` (build), `task o` (optimize), `task q` (qiit
   (`tools/ftp/ftp-sync plan`) compares the fresh `dist/` with the MD5 hashes
   in the manifest's `ftp.files` cache and passes only added/modified/deleted
   paths to `tools/ftp/ftp-upload`. Post pages hash per language with the random
-  `post-others` section removed; home pages drop their random posts section
-  and feeds drop the build timestamp, so a rebuild's new random sample is not
+  `post-others` section removed; home pages drop only their random picks — the
+  `posts-featured` and `posts-more` asides — so deterministic rows inside the
+  posts section (including the latest-post row) still hash as changes; and
+  feeds drop the build timestamp, so a rebuild's new random sample is not
   an upload. The cache is advanced with `ftp-sync commit` only after a
   successful upload, so failures are retried. `ftp-sync seed` imports a
   legacy `.ftp-upload-dist/` snapshot once; the snapshot is no longer used.
