@@ -1,0 +1,217 @@
+---
+title: macOS Tahoe に Ada をインストール
+slug: instalar-ada-en-macos-tahoe
+date: 2026-12-01 13:30:15 +00:00
+description: macOS Tahoe で Ada を使う際の依存関係の問題を解決します。
+featured_image: /blog/instalar-ada-en-macos-tahoe/cover-1280x720.jpg
+tags: general, bash, ada
+featured_image_meta: '{"title":"Ada Lovelace portrait.jpg","url":"https://commons.wikimedia.org/wiki/File:Ada_Lovelace_portrait.jpg","author":"Alfred Edward Chalon","license":"Public domain"}'
+---
+
+![エイダ・ラブレスの肖像](/blog/instalar-ada-en-macos-tahoe/featured-1280x1839.jpg){.post-figure}
+
+{.post-figure-caption}
+> *"Ada Lovelace portrait.jpg" — Alfred Edward Chalon, パブリックドメイン — [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Ada_Lovelace_portrait.jpg)*
+
+Tahoe を搭載した Mac に _Ada_ をインストールしようとすると、問題が発生しました。
+以前の Mac は Intel だったので問題ありませんでしたが、新しい ARM 搭載の Mac に
+_Ada_ をインストールする際にいくつか問題が発生しました。
+
+OpenCode の Big Pickle に問題の原因を尋ねました。
+最終的には MacOSX14.sdk とのリンクに関する問題で、gnat と gprbuild の
+互換性のあるバージョンを選択することで解決しました。
+
+```text
+Alire was already installed (alr 2.1.0).
+The default GNAT 15.1.2 failed to link on your macOS 26.5 system (it expects MacOSX14.sdk).
+Installed and selected a current toolchain with Alire:
+- gnat_native=16.1.0
+- gprbuild=26.0.1
+```
+
+
+OpenCode に _Ada_ のインストール用スクリプトを作成してもらい、
+`ada.bash` という名前をつけて、今後のインストールを簡単にしました。
+
+
+```bash
+#!/usr/bin/env bash
+# Bootstrap Ada development on a fresh macOS.
+#
+# Usage:
+#   bash ada.bash
+#
+# Optional environment variables:
+#   ADA_PROJECT_DIR       Where to create the hello project (default: ~/ada-hello)
+#   GNAT_VERSION          GNAT release to install (default: 16.1.0)
+#   GPRBUILD_VERSION      GPRbuild release to install (default: 26.0.1)
+#   ALR_VERSION           Fallback Alire version if the GitHub API is unavailable
+#   SKIP_PROFILE_SETUP=1  Do not edit shell startup files (useful for testing)
+
+set -euo pipefail
+
+GNAT_VERSION="${GNAT_VERSION:-16.1.0}"
+GPRBUILD_VERSION="${GPRBUILD_VERSION:-26.0.1}"
+PROJECT_DIR="${ADA_PROJECT_DIR:-$HOME/ada-hello}"
+
+log()  { printf '\n==> %s\n' "$*"; }
+die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+
+[[ "$(uname -s)" == "Darwin" ]] || die "This script is for macOS only."
+
+case "$(uname -m)" in
+   arm64)  ALR_ARCH="aarch64" ;;
+   x86_64) ALR_ARCH="x86_64" ;;
+   *)      die "Unsupported macOS architecture: $(uname -m)" ;;
+esac
+
+ensure_clt() {
+   if xcode-select -p >/dev/null 2>&1 &&
+      xcrun --find git >/dev/null 2>&1 &&
+      xcrun --find clang >/dev/null 2>&1; then
+      log "Xcode Command Line Tools are already installed"
+      return
+   fi
+
+   log "Installing Xcode Command Line Tools"
+   echo "If a dialog appears, click Install and accept the license."
+   xcode-select --install >/dev/null 2>&1 || true
+
+   local i
+   for i in $(seq 1 180); do
+      if xcrun --find git >/dev/null 2>&1 && xcrun --find clang >/dev/null 2>&1; then
+         log "Xcode Command Line Tools installed"
+         return
+      fi
+      sleep 5
+   done
+
+   die "Timed out waiting for Xcode Command Line Tools. Install them manually and re-run."
+}
+
+install_alr() {
+   if command -v alr >/dev/null 2>&1; then
+      log "Alire already installed: $(command -v alr)"
+      export PATH="$(dirname "$(command -v alr)"):$PATH"
+      return
+   fi
+
+   log "Installing Alire"
+   local install_dir="$HOME/.local/bin"
+   local tmpdir url version
+   mkdir -p "$install_dir"
+   tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/ada-bootstrap.XXXXXX")"
+
+   if command -v python3 >/dev/null 2>&1 &&
+      url="$(curl -fsSL --retry 3 https://api.github.com/repos/alire-project/alire/releases/latest \
+         | python3 -c '
+import json, sys
+assets = json.load(sys.stdin).get("assets", [])
+for suffix in ("-universal-macos.zip", "-%s-macos.zip" % sys.argv[1]):
+    for asset in assets:
+        if asset["name"].endswith(suffix):
+            print(asset["browser_download_url"])
+            sys.exit(0)
+' "$ALR_ARCH" 2>/dev/null)" &&
+      [[ -n "$url" ]]; then
+      echo "Found the latest Alire release."
+   else
+      version="${ALR_VERSION:-2.1.1}"
+      version="${version#v}"
+      url="https://github.com/alire-project/alire/releases/download/v${version}/alr-${version}-bin-universal-macos.zip"
+      echo "Using fallback Alire version ${version}."
+   fi
+
+   curl -fL --retry 3 -o "$tmpdir/alr.zip" "$url"
+   unzip -q "$tmpdir/alr.zip" -d "$tmpdir/alr"
+
+   local alr_bin="$tmpdir/alr/bin/alr"
+   [[ -x "$alr_bin" ]] || die "alr binary not found in the downloaded archive."
+
+   xattr -d com.apple.quarantine "$alr_bin" 2>/dev/null || true
+   install -m 755 "$alr_bin" "$install_dir/alr"
+   xattr -d com.apple.quarantine "$install_dir/alr" 2>/dev/null || true
+   rm -rf "$tmpdir"
+
+   if [[ "${SKIP_PROFILE_SETUP:-0}" != "1" ]]; then
+      local line='export PATH="$HOME/.local/bin:$PATH"'
+      local rc
+      for rc in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc"; do
+         touch "$rc"
+         grep -Fqx "$line" "$rc" || printf '\n%s\n' "$line" >> "$rc"
+      done
+      log "Added ~/.local/bin to PATH in your shell startup files"
+   fi
+
+   export PATH="$install_dir:$PATH"
+   log "Installed Alire: $(alr --version)"
+}
+
+ensure_indexes() {
+   log "Updating Alire indexes"
+   if ! alr index --list | grep -qi 'community'; then
+      alr index --add=git+https://github.com/alire-project/alire-index --name=community
+   fi
+   alr index --update-all
+}
+
+install_toolchain() {
+   log "Installing GNAT ${GNAT_VERSION} and GPRbuild ${GPRBUILD_VERSION}"
+   alr toolchain --disable-assistant --select \
+      "gnat_native=${GNAT_VERSION}" \
+      "gprbuild=${GPRBUILD_VERSION}"
+}
+
+create_hello() {
+   local created=0
+
+   log "Preparing Hello World project at $PROJECT_DIR"
+   if [[ ! -f "$PROJECT_DIR/alire.toml" ]]; then
+      mkdir -p "$PROJECT_DIR"
+      alr -C "$PROJECT_DIR" -n init --in-place --bin hello
+      created=1
+   else
+      echo "Reusing existing Alire project at $PROJECT_DIR"
+   fi
+
+   if [[ "$created" -eq 1 ]]; then
+      mkdir -p "$PROJECT_DIR/src"
+      cat > "$PROJECT_DIR/src/hello.adb" <<'ADA'
+with Ada.Text_IO;
+
+procedure Hello is
+begin
+   Ada.Text_IO.Put_Line ("Hello, world!");
+end Hello;
+ADA
+   fi
+
+   log "Building"
+   alr -C "$PROJECT_DIR" build
+
+   log "Running"
+   alr -C "$PROJECT_DIR" run
+}
+
+main() {
+   ensure_clt
+   install_alr
+   ensure_indexes
+   install_toolchain
+   create_hello
+
+   echo
+   echo "Ada setup complete."
+   echo "Project: $PROJECT_DIR"
+   echo "Source:  $PROJECT_DIR/src/hello.adb"
+   echo
+   echo "Next time:"
+   echo "  cd '$PROJECT_DIR'"
+   echo "  alr build"
+   echo "  alr run"
+   echo
+   echo "Compiler check: alr exec -- gnat --version"
+}
+
+main "$@"
+```
