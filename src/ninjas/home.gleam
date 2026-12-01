@@ -966,7 +966,12 @@ fn external_button(url: String, label: String, icon: String) -> Element(Nil) {
 /// `rand`-powered shuffle the post pages' random-entries list uses,
 /// so every build spotlights a fresh post while the latest and featured
 /// rows never repeat one — and "Más entradas" lists up to ten of the
-/// remaining entries, a fresh random sample each build.
+/// remaining entries, a fresh random sample each build. The two random
+/// regions ride in their own asides, `posts-featured` and `posts-more`:
+/// ftp-sync strips exactly those ids before hashing a home page, so a
+/// rebuild's fresh picks stay upload-silent while every deterministic
+/// row around them — including the latest row — still hashes as a
+/// real change.
 fn post_list(text: HomeText, posts: List(Post(Nil))) -> Element(Nil) {
   case posts {
     [] -> html.p([attribute.class("rs-note")], [element.text(text.empty_note)])
@@ -985,7 +990,9 @@ fn post_list(text: HomeText, posts: List(Post(Nil))) -> Element(Nil) {
                 text.featured_heading,
               ),
             ),
-            post_row(text, featured),
+            html.aside([attribute.id("posts-featured")], [
+              post_row(text, featured),
+            ]),
             more_posts(
               text,
               list.filter(rest, fn(post) { post.slug != featured.slug }),
@@ -1055,8 +1062,10 @@ fn post_row(text: HomeText, post: Post(Nil)) -> Element(Nil) {
 /// the featured one — a fresh random sample at each build, the same
 /// `rand`-powered shuffle the featured pick uses — in the compact star
 /// list, with the heading led by the stack-of-documents icon. The
-/// view-all button follows whenever the list renders, linking the blog
-/// index — the full catalog stays one click away, trimmed or not.
+/// sample rides in its own `posts-more` aside, the strip anchor
+/// ftp-sync hashes a home page around. The view-all button follows
+/// whenever the list renders, linking the blog index — the full
+/// catalog stays one click away, trimmed or not.
 fn more_posts(text: HomeText, posts: List(Post(Nil))) -> Element(Nil) {
   case posts {
     [] -> html.div([], [])
@@ -1069,12 +1078,14 @@ fn more_posts(text: HomeText, posts: List(Post(Nil))) -> Element(Nil) {
             text.more_heading,
           ),
         ),
-        html.ul(
-          [attribute.class("rs-list rs-list--stars")],
-          site.shuffle(posts)
-            |> list.take(10)
-            |> list.map(site.post_item),
-        ),
+        html.aside([attribute.id("posts-more")], [
+          html.ul(
+            [attribute.class("rs-list rs-list--stars")],
+            site.shuffle(posts)
+              |> list.take(10)
+              |> list.map(site.post_item),
+          ),
+        ]),
         html.a(
           [
             attribute.class("rs-btn rs-btn--icon rs-btn--large"),

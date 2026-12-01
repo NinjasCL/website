@@ -43,7 +43,10 @@ content change:
 
 - post pages drop the random `Otras entradas` recommendations section, per
   language;
-- home pages drop their random posts section;
+- home pages drop their random picks — the `<aside id="posts-featured">`
+  featured spotlight and the `<aside id="posts-more">` sample list — so the
+  deterministic rows around them, including the latest-post row, still hash
+  as real changes;
 - Atom feeds drop their `<updated>` build timestamp.
 
 Real template or content edits still change the hash and upload normally.

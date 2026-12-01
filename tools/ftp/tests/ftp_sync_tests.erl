@@ -114,21 +114,45 @@ post_page_hash_ignores_random_recommendations_test() ->
                           ftp_sync:plan(Root, dist(Root)))
      end}.
 
-home_hash_ignores_random_posts_section_test() ->
+home_hash_ignores_random_featured_and_more_picks_test() ->
     First = ftp_sync:stable_bytes(
-              "index.html",
-              <<"<div id=\"hero\"></div><section class=\"rs-panel\" id=\"posts\">"
-                "A</section>">>),
+               "index.html",
+               <<"<section class=\"rs-panel\" id=\"posts\">"
+                 "<h3>Entrada destacada</h3>"
+                 "<aside id=\"posts-featured\"><article>Pick one</article></aside>"
+                 "<h3>Mas entradas</h3>"
+                 "<aside id=\"posts-more\"><ul><li>Sample one</li></ul></aside>"
+                 "</section>">>),
     Second = ftp_sync:stable_bytes(
-               "index.html",
-               <<"<div id=\"hero\"></div><section class=\"rs-panel\" id=\"posts\">"
-                 "B</section>">>),
+                "index.html",
+                <<"<section class=\"rs-panel\" id=\"posts\">"
+                  "<h3>Entrada destacada</h3>"
+                  "<aside id=\"posts-featured\"><article>Pick two</article></aside>"
+                  "<h3>Mas entradas</h3>"
+                  "<aside id=\"posts-more\"><ul><li>Sample two</li></ul></aside>"
+                  "</section>">>),
+    ?assertEqual(First, Second).
+
+home_hash_tracks_deterministic_posts_section_edits_test() ->
+    %% A deterministic row inside the posts section — the latest-post row
+    %% — must change the hash even though the random picks around it do
+    %% not: the planner once stripped the whole section, so such edits
+    %% never reached the remote.
+    Base = ftp_sync:stable_bytes(
+             "index.html",
+             <<"<section class=\"rs-panel\" id=\"posts\">"
+               "<h3>Entrada mas reciente</h3><article>Old row</article>"
+               "<h3>Entrada destacada</h3>"
+               "<aside id=\"posts-featured\"><article>Pick one</article></aside>"
+               "</section>">>),
     Edited = ftp_sync:stable_bytes(
-               "index.html",
-               <<"<div id=\"hero\" data-new></div><section class=\"rs-panel\" id=\"posts\">"
-                 "A</section>">>),
-    ?assertEqual(First, Second),
-    ?assertNotEqual(First, Edited).
+                "index.html",
+                <<"<section class=\"rs-panel\" id=\"posts\">"
+                  "<h3>Entrada mas reciente</h3><article>New row</article>"
+                  "<h3>Entrada destacada</h3>"
+                  "<aside id=\"posts-featured\"><article>Pick one</article></aside>"
+                  "</section>">>),
+    ?assertNotEqual(Base, Edited).
 
 feed_hash_ignores_build_timestamp_test() ->
     First = ftp_sync:stable_bytes(

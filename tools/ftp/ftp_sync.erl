@@ -7,7 +7,8 @@
 %%   D<TAB>relative/path   present in the cache but no longer in dist/
 %%
 %% Post pages are hashed per language with their random "Otras entradas"
-%% section removed, home pages drop their random posts section, and Atom
+%% section removed, home pages drop their random picks — the
+%% `posts-featured` and `posts-more` asides — and Atom
 %% feeds drop the build timestamp. commit advances the manifest cache only
 %% after a successful upload; seed imports a legacy snapshot once.
 
@@ -33,11 +34,16 @@
 -define(SNAPSHOT_NAME, ".ftp-upload-dist").
 
 %% Build-only noise. The patterns match only generated markup, leaving the
-%% rest of each page intact.
+%% rest of each page intact. The home page's picks are wrapped in
+%% `<aside id="posts-featured">` and `<aside id="posts-more">` by
+%% src/ninjas/home.gleam; neither aside nests another, so the
+%% non-greedy close matches its own wrapper.
 -define(HTML_OTHERS,
         <<"<section[^>]*class=\"rs-panel post-others\"[^>]*>.*?</section>">>).
--define(HTML_POSTS,
-        <<"<section[^>]*\\bid=\"posts\"[^>]*>.*?</section>">>).
+-define(HTML_FEATURED,
+        <<"<aside[^>]*\\bid=\"posts-featured\"[^>]*>.*?</aside>">>).
+-define(HTML_MORE,
+        <<"<aside[^>]*\\bid=\"posts-more\"[^>]*>.*?</aside>">>).
 -define(XML_UPDATED, <<"<updated>.*?</updated>">>).
 
 %% Command line
@@ -208,7 +214,9 @@ digest_file(Path) ->
 
 stable_bytes(Path, Data) ->
     case extension(Path) of
-        ".html" -> replace(?HTML_POSTS, replace(?HTML_OTHERS, Data));
+        ".html" ->
+            replace(?HTML_MORE,
+                    replace(?HTML_FEATURED, replace(?HTML_OTHERS, Data)));
         ".xml" -> replace(?XML_UPDATED, Data);
         _ -> Data
     end.
