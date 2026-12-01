@@ -31,6 +31,20 @@ pub fn draft_arguments_accept_a_title_and_optional_slug_test() {
     == Error(drafts.InvalidArguments("usage: task draft -- \"Title\" [slug]"))
 }
 
+pub fn draft_promotion_resolves_an_explicit_slug_test() {
+  assert drafts.promote_from_arguments(["mi-post"]) == Ok("mi-post")
+  assert drafts.promote_from_arguments(["  mi-post  "]) == Ok("mi-post")
+  assert drafts.promote_from_arguments(["Mi-Post"])
+    == Error(drafts.InvalidSlug("Mi-Post"))
+}
+
+pub fn draft_promotion_rejects_extra_arguments_test() {
+  assert drafts.promote_from_arguments(["a", "b"])
+    == Error(drafts.InvalidArguments("usage: task draft.publish -- [slug]"))
+  assert drafts.preview_from_arguments(["a", "b"])
+    == Error(drafts.InvalidArguments("usage: task draft.preview -- [slug]"))
+}
+
 pub fn draft_preview_defaults_to_the_latest_draft_test() {
   let drafts_dir = "./build/drafts-preview-latest"
   let _ = simplifile.delete(drafts_dir)

@@ -45,6 +45,9 @@ implemented:
 - `src/drafts_ffi.erl` — Erlang shim exposing plain CLI arguments to draft commands.
 - `src/preview.gleam` — one-shot draft preview build into `.preview/`.
 - `src/preview_local.gleam` — live-reloading draft preview server on port 4000.
+- `src/promote.gleam` — promotion target command; prints the explicit slug
+  argument or, with none, the most recently modified draft for the
+  `draft.publish` script.
 - `src/qiita_ffi.erl` — Erlang shim exposing plain CLI arguments and environment
   variables to the Qiita command.
 - `tools/ftp/ftp-sync` — executable Erlang escript that plans uploads with MD5
@@ -161,7 +164,7 @@ task qiita.publish [POST]    # Publish a generated qiita.toml (latest by default
 task translate [POST]        # Translate the latest post, or one post, to en/ja/pt with OpenCode
 task draft -- "Title" [slug] # Create a draft from a title and optional explicit slug
 task draft.preview -- [slug] # Preview one draft with live reload at http://127.0.0.1:4000 (defaults to the latest draft)
-task draft.publish -- <slug> # Translate and promote a draft into blog/<slug>
+task draft.publish -- [slug] # Translate and promote the latest draft (or one draft) into blog/<slug>
 task images.featured [POST] [--search WORDS | --url URL] [--blog] [--force]
                               # Download a Commons image as a post's featured image
 task dev                     # Clean dist/ and start the live server

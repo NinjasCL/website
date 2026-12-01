@@ -137,17 +137,25 @@ tasks:
 
   draft.publish:
     aliases: [promote]
-    desc: Generate translations and promote a draft into the published blog
+    desc: Generate translations and promote a draft into the published blog (defaults to the latest draft)
     silent: true
     cmds:
       - |
         set -eu
 
         slug='{{.CLI_ARGS}}'
+        if [ -z "$slug" ]; then
+          # Errors print on stderr; an empty stdout means nothing was resolved.
+          slug=$(gleam run -m promote)
+          if [ -z "$slug" ]; then
+            exit 1
+          fi
+          echo "draft.publish: no slug given, promoting the most recent draft: $slug"
+        fi
         case "$slug" in
           ''|*/*|*[!a-z0-9-]*|-*|*-)
             echo "draft.publish: expected a lowercase slug (a-z, 0-9, hyphens)" >&2
-            echo "usage: task draft.publish -- <slug>" >&2
+            echo "usage: task draft.publish -- [slug]" >&2
             exit 1
             ;;
         esac

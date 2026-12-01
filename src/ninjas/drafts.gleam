@@ -79,10 +79,28 @@ pub fn create_from_arguments(arguments: List(String)) -> Result(String, Error) {
 pub fn preview_from_arguments(
   arguments: List(String),
 ) -> Result(String, Error) {
+  draft_selection("usage: task draft.preview -- [slug]", arguments)
+}
+
+/// Resolve the draft slug accepted by the promotion command. With no
+/// argument, pick the most recently modified draft in `drafts/`.
+pub fn promote_from_arguments(
+  arguments: List(String),
+) -> Result(String, Error) {
+  draft_selection("usage: task draft.publish -- [slug]", arguments)
+}
+
+/// The shared argument shape of the draft commands: no argument selects
+/// the most recently modified draft, one argument is an explicit slug, and
+/// anything more is a usage error.
+fn draft_selection(
+  usage: String,
+  arguments: List(String),
+) -> Result(String, Error) {
   case arguments {
     [] -> most_recent_draft("./drafts")
     [slug] -> validate_slug(slug)
-    _ -> Error(InvalidArguments("usage: task draft.preview -- [slug]"))
+    _ -> Error(InvalidArguments(usage))
   }
 }
 
