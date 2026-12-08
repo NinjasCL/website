@@ -31,7 +31,7 @@ tasks:
       - rm -rf dist/
       - gleam run
 
-  optimize:
+  images.optimize:
     aliases: [o]
     desc: Download, optimize, and normalize blog images
     cmds:
@@ -161,6 +161,12 @@ tasks:
     cmds:
       - gleam run -m tools/featured -- {{.CLI_ARGS}}
 
+  images.opengraph:
+    aliases: [og]
+    desc: Render a post's 1200x630 OpenGraph derivative (latest post by default; --post SLUG selects one; --all for every post)
+    cmds:
+      - task -d tools/optimize opengraph -- {{.CLI_ARGS}}
+
   draft.preview:
     aliases: [dp]
     desc: Preview one draft with live reload at http://127.0.0.1:4000 (defaults to latest draft)
@@ -232,7 +238,7 @@ tasks:
     desc: Upload only changed dist/ files to FTP_ROUTE over SFTP
     silent: true
     cmds:
-      - task: optimize
+      - task: images.optimize
       - task: build
       - |
         set -eu

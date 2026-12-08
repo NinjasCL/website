@@ -24,6 +24,10 @@ pub const dev_url = "http://127.0.0.1:3000/"
 
 pub const preview_url = "http://127.0.0.1:4000/"
 
+/// The fixed social image every page carries when it has no better one:
+/// the site logo shipped from `static/`.
+const logo_og_url = "https://ninjas.cl/logo_og.png"
+
 pub const site_title = "Ninjas.cl"
 
 pub const site_description = "Ninjas es un grupo desarrollador de software experimental de Chile 🇨🇱. Participa en diversos proyectos tecnológicos, tales como videojuegos, software y otras actividades relacionadas. Ninjas.cl fue fundado en 2015 (¡11 años programando ❤️!) por @CLSource."
@@ -125,12 +129,17 @@ pub fn post_template(
   post: Post(Nil),
   all_posts: List(Post(Nil)),
 ) -> Element(Nil) {
+  // The social image feeds both the head's OpenGraph fields and the
+  // structured-data block, so it resolves once.
+  let og_image = post_og_image(post)
   page(
     title: post.title <> " — " <> site_title,
     description: post.description,
     url: post.url,
     language: post_page_language(post.language),
     og_locale: language_config(post.language).og_locale,
+    og_image: og_image,
+    json_ld: post_json_ld(post, og_image),
     body: [
       masthead(
         nav: nav_labels,
@@ -372,6 +381,8 @@ fn blog_index_page(
     url: production_url <> blog_index_path(text.code, page_number),
     language: text.lang,
     og_locale: text.og_locale,
+    og_image: SiteLogo,
+    json_ld: site_json_ld,
     body: [
       masthead(
         nav: text.nav,
@@ -1029,6 +1040,8 @@ pub fn not_found_view() -> Element(Nil) {
     url: production_url <> "404.html",
     language: site_language,
     og_locale: default_language.og_locale,
+    og_image: SiteLogo,
+    json_ld: site_json_ld,
     body: [
       masthead(
         nav: nav_labels,
@@ -1416,6 +1429,48 @@ pub fn featured_image(post: Post(Nil)) -> String {
   post.featured_image |> option.unwrap("/img/Ninjas.png")
 }
 
+/// The post page's social image, probing the repository's content tree
+/// beside the post's sources at build time: the 1200x630 derivative when
+/// it exists, and the site logo otherwise.
+pub fn post_og_image(post: Post(Nil)) -> OgImage {
+  post_og_image_with_probe(post, fn(path) {
+    case simplifile.is_file(path) {
+      Ok(exists) -> exists
+      Error(_) -> False
+    }
+  })
+}
+
+/// `post_og_image` with the file probe injected, so tests can pin the
+/// derivation without touching the repository's content tree. Every
+/// language variant of a post shares one derivative, so all of a post's
+/// pages agree on the same image.
+pub fn post_og_image_with_probe(
+  post post: Post(Nil),
+  file_exists file_exists: fn(String) -> Bool,
+) -> OgImage {
+  case post.featured_image {
+    option.None -> SiteLogo
+    option.Some(cover) -> {
+      let relative = "blog/" <> post.slug <> "/" <> opengraph_file_name(cover)
+      case file_exists(relative) {
+        True -> SocialCard(production_url <> relative)
+        False -> SiteLogo
+      }
+    }
+  }
+}
+
+/// The OpenGraph derivative's file name beside a cover: the fixed
+/// `opengraph-1200x630` stem carrying the cover's own extension.
+fn opengraph_file_name(cover: String) -> String {
+  let extension = case list.reverse(string.split(cover, ".")) {
+    [last, ..] -> last
+    [] -> "png"
+  }
+  "opengraph-1200x630." <> extension
+}
+
 /// The newspaper icon that led every post's title before the `icon`
 /// frontmatter key existed — the fallback a post without an icon of its
 /// own keeps rendering.
@@ -1486,8 +1541,10 @@ pub fn post_item(post: Post(Nil)) -> Element(Nil) {
 
 /// The site-level structured-data block: a BlogPosting describing the
 /// site itself, splicing the Spanish site description. Carried unescaped
-/// so the JSON parses inside the script element.
-const json_ld = "{
+/// so the JSON parses inside the script element. The home page and the
+/// not-found page keep it; post pages carry their own mirroring block
+/// from `post_json_ld`.
+pub const site_json_ld = "{
   \"@context\": \"https://schema.org\",
   \"@type\": \"BlogPosting\",
   \"headline\": \"Ninjas Chile (Ninjas.cl)\",
@@ -1514,16 +1571,80 @@ const json_ld = "{
   }
 }"
 
+/// Escape a string for interpolation into the structured-data block:
+/// the site-level const could rely on its fixed texts being quote-free,
+/// but a post's title and description carry whatever their author wrote.
+fn json_escape(text: String) -> String {
+  text
+  |> string.replace("\\", "\\\\")
+  |> string.replace("\"", "\\\"")
+  |> string.replace("\r", "\\r")
+  |> string.replace("\n", "\\n")
+  |> string.replace("\t", "\\t")
+}
+
+/// A post page's structured-data block: a BlogPosting mirroring the post
+/// — its headline, description, og image, canonical URL, and last-update
+/// date — with the author and publisher every page shares. Every
+/// interpolated string passes the escaper so the JSON stays parseable.
+pub fn post_json_ld(post: Post(Nil), og_image: OgImage) -> String {
+  let date = format_date(post.date)
+  "{\n"
+  <> "  \"@context\": \"https://schema.org\",\n"
+  <> "  \"@type\": \"BlogPosting\",\n"
+  <> "  \"headline\": \""
+  <> json_escape(post.title)
+  <> "\",\n"
+  <> "  \"description\": \""
+  <> json_escape(post.description)
+  <> "\",\n"
+  <> "  \"datePublished\": \""
+  <> date
+  <> "\",\n"
+  <> "  \"dateModified\": \""
+  <> date
+  <> "\",\n"
+  <> "  \"author\": {\n"
+  <> "    \"@type\": \"Person\",\n"
+  <> "    \"name\": \"@CLSource\"\n"
+  <> "  },\n"
+  <> "  \"image\": [\""
+  <> og_image_url(og_image)
+  <> "\"],\n"
+  <> "  \"publisher\": {\n"
+  <> "    \"@type\": \"Organization\",\n"
+  <> "    \"name\": \"Ninjas.cl\",\n"
+  <> "    \"logo\": {\n"
+  <> "      \"@type\": \"ImageObject\",\n"
+  <> "      \"url\": \"https://ninjas.cl/img/Ninjas.png\"\n"
+  <> "    }\n"
+  <> "  },\n"
+  <> "  \"mainEntityOfPage\": {\n"
+  <> "    \"@type\": \"WebPage\",\n"
+  <> "    \"@id\": \""
+  <> post.url
+  <> "\"\n"
+  <> "  }\n"
+  <> "}"
+}
+
 /// The structured-data script: the JSON block rendered verbatim —
 /// `element.text` would escape the quotes and break the JSON inside the
 /// raw-text script element.
-fn json_ld_script() -> Element(Nil) {
+fn json_ld_script(json_ld: String) -> Element(Nil) {
   element.unsafe_raw_html(
     "",
     "script",
     [attribute.type_("application/ld+json")],
     json_ld,
   )
+}
+
+/// The image a page's OpenGraph and Twitter fields carry: the fixed site
+/// logo, or a post's 1200x630 social-card derivative at its absolute URL.
+pub type OgImage {
+  SiteLogo
+  SocialCard(url: String)
 }
 
 /// The shared page layout every view renders through: the full head suite
@@ -1535,6 +1656,8 @@ pub fn page(
   url url: String,
   language language: String,
   og_locale og_locale: String,
+  og_image og_image: OgImage,
+  json_ld json_ld: String,
   body body: List(Element(Nil)),
 ) -> Element(Nil) {
   html.html([attribute.lang(language), attribute.data("rs-theme", "cosmic")], [
@@ -1611,7 +1734,7 @@ pub fn page(
       ]),
       html.meta([
         attribute.attribute("property", "og:image"),
-        attribute.content("https://ninjas.cl/logo_og.png"),
+        attribute.content(og_image_url(og_image)),
       ]),
       html.meta([
         attribute.attribute("property", "og:locale"),
@@ -1635,9 +1758,9 @@ pub fn page(
       ]),
       html.meta([
         attribute.name("twitter:image"),
-        attribute.content("https://ninjas.cl/logo_og.png"),
+        attribute.content(og_image_url(og_image)),
       ]),
-      json_ld_script(),
+      json_ld_script(json_ld),
       // The JetBrains Mono loading trio, per the Google Fonts pattern:
       // warm connections to both font hosts, then the font stylesheet —
       // display=swap, so text never blocks on the font — before the
@@ -1670,6 +1793,10 @@ pub fn page(
         attribute.href("/style.css"),
       ]),
       html.script([attribute.src("/background.js")], ""),
+      // The OpenGraph dimension metas close the head's element run: they
+      // describe the og:image above and only render for a post's
+      // social-card derivative, whose frame is always exactly 1200x630.
+      ..og_image_dimension_metas(og_image)
     ]),
     html.body([], [
       html.a([attribute.class("rs-skip"), attribute.href("#main")], [
@@ -1681,4 +1808,31 @@ pub fn page(
       ),
     ]),
   ])
+}
+
+/// The absolute URL the page's `og:image` and `twitter:image` carry.
+fn og_image_url(og_image: OgImage) -> String {
+  case og_image {
+    SiteLogo -> logo_og_url
+    SocialCard(url) -> url
+  }
+}
+
+/// The `og:image` dimension metas. A social card is always exactly
+/// 1200x630, so scrapers can trust the claim without fetching the image;
+/// the logo carries no size claim at all.
+fn og_image_dimension_metas(og_image: OgImage) -> List(Element(Nil)) {
+  case og_image {
+    SiteLogo -> []
+    SocialCard(_) -> [
+      html.meta([
+        attribute.attribute("property", "og:image:width"),
+        attribute.content("1200"),
+      ]),
+      html.meta([
+        attribute.attribute("property", "og:image:height"),
+        attribute.content("630"),
+      ]),
+    ]
+  }
 }

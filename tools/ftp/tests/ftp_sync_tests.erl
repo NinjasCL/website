@@ -172,10 +172,14 @@ manifest_keeps_image_sections_when_ftp_cache_changes_test() ->
      fun(Root) ->
              Manifest = ftp_sync:load_manifest(manifest_path(Root)),
              Images = maps:get(<<"images">>, Manifest),
+             Opengraph =
+                 #{<<"blog/a/cover-1280x720.png">> =>
+                       <<"blog/a/opengraph-1200x630.png">>},
              ftp_sync:save_manifest(
                manifest_path(Root),
                Manifest#{<<"images">> =>
-                         Images#{<<"blog/a/cover.png">> => <<"sha256">>}}),
+                         Images#{<<"blog/a/cover.png">> => <<"sha256">>},
+                         <<"opengraph">> => Opengraph}),
              write_dist(Root, "index.html", <<"page">>),
              ok = ftp_sync:commit(Root, dist(Root)),
              {ok, Data} = file:read_file(manifest_path(Root)),
@@ -183,7 +187,8 @@ manifest_keeps_image_sections_when_ftp_cache_changes_test() ->
              ?assertEqual(#{<<"blog/a/cover.png">> => <<"sha256">>},
                           maps:get(<<"images">>, Saved)),
              ?assertEqual(#{}, maps:get(<<"downloads">>, Saved)),
-             ?assertEqual(#{}, maps:get(<<"covers">>, Saved))
+             ?assertEqual(#{}, maps:get(<<"covers">>, Saved)),
+             ?assertEqual(Opengraph, maps:get(<<"opengraph">>, Saved))
      end}.
 
 manifest_keeps_post_dates_when_ftp_cache_changes_test() ->

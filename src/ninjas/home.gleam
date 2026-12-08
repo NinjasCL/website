@@ -386,6 +386,8 @@ pub fn view(text: HomeText, posts: List(Post(Nil))) -> Element(Nil) {
     url: text.url,
     language: text.lang,
     og_locale: text.og_locale,
+    og_image: site.SiteLogo,
+    json_ld: site.site_json_ld,
     body: [
       site.masthead(
         nav: text.nav,

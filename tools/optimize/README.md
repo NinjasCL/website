@@ -16,10 +16,12 @@ installed into the tool's local `.venv`.
 Run these from the repository root:
 
 ```sh
-task optimize          # install deps, then process images
+task images.optimize           # install deps, then process images
 task -d tools/optimize test    # run the Python unit tests
 task -d tools/optimize check   # fail if any work is pending
 task -d tools/optimize dry-run # report pending work without writing
+task -d tools/optimize opengraph -- ORIGINAL [DERIVATIVE]
+                               # render one image's 1200x630 social card
 ```
 
 The nested Taskfile also supports `task -d tools/optimize install`,
@@ -37,7 +39,11 @@ The nested Taskfile also supports `task -d tools/optimize install`,
 4. Writes `<stem>-1280x720.<ext>` center-cropped cover derivatives beside each
    `featured_image` original and repoints frontmatter at them. SVG covers get
    a PNG derivative rendered with `resvg-py`.
-5. Records content hashes in `website-manifest.json` at the repository root.
+5. Writes `opengraph-1200x630.<ext>` beside each cover — the 1.91:1
+   social-card frame the head's OpenGraph fields point at — center-cropped
+   from the original when it exists, and from the cover when a featured
+   download left only size-named derivatives. SVG sources rasterize to PNG.
+6. Records content hashes in `website-manifest.json` at the repository root.
    A recorded image is skipped on later runs; changed bytes are processed
    again. The manifest's `ftp` section is preserved untouched.
 
@@ -57,6 +63,9 @@ The nested Taskfile also supports `task -d tools/optimize install`,
   "covers": {
     "blog/example/cover.jpg": "blog/example/cover-1280x720.jpg"
   },
+  "opengraph": {
+    "blog/example/cover-1280x720.jpg": "blog/example/opengraph-1200x630.jpg"
+  },
   "ftp": {
     "files": {
       "index.html": "md5-of-the-last-uploaded-bytes"
@@ -65,8 +74,10 @@ The nested Taskfile also supports `task -d tools/optimize install`,
 }
 ```
 
-All three image maps are keyed by repository-relative paths, except
-`downloads`, whose keys are the original remote URLs. `ftp.files` is keyed by
+All four image maps are keyed by repository-relative paths, except
+`downloads`, whose keys are the original remote URLs. `opengraph` keys are
+the covers the frontmatter names and values the derivatives rendered from
+them. `ftp.files` is keyed by
 paths relative to `dist/` and holds MD5 hashes of the last successful upload;
 generated post pages are hashed per language without their random
 recommendations section, home pages without their random posts section, and

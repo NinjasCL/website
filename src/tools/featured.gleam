@@ -2,15 +2,16 @@
 ////
 //// The command selects one image — a random Commons picture of the day by
 //// default, a Commons file search with `--search WORDS`, or an exact image
-//// with `--url URL` — and lands it in a post directory as two derivatives
+//// with `--url URL` — and lands it in a post directory as three derivatives
 //// rendered by the tools/optimize pipeline: the width-capped original
-//// `featured-<W>x<H>.<ext>` (1280 pixels wide at most, proportions kept)
-//// and the 1280x720 center-crop cover `cover-1280x720.<ext>`. The cover
-//// becomes `featured_image` in every `index*.djot` variant's frontmatter,
-//// and `featured_image_meta` records the image's title, its file page,
-//// the author, and the license as one JSON string. The default variant's
-//// body opens with the figure — the featured derivative at the post
-//// column's full width, its attribution quoted below it.
+//// `featured-<W>x<H>.<ext>` (1280 pixels wide at most, proportions kept),
+//// the 1280x720 center-crop cover `cover-1280x720.<ext>`, and the
+//// 1200x630 social-card OpenGraph derivative `opengraph-1200x630.<ext>`.
+//// The cover becomes `featured_image` in every `index*.djot` variant's
+//// frontmatter, and `featured_image_meta` records the image's title, its
+//// file page, the author, and the license as one JSON string. The default
+//// variant's body opens with the figure — the featured derivative at the
+//// post column's full width, its attribution quoted below it.
 ////
 //// The target post defaults to the most recently modified draft; a slug or
 //// path argument selects any other post directory, and `--blog` scopes the
@@ -73,6 +74,7 @@ pub type Error {
   ApiResponseInvalid(reason: String)
   DownloadFailed(url: String, reason: String)
   CoverCommandFailed(command: String, output: String)
+  OpengraphCommandFailed(command: String, output: String)
   ResizeCommandFailed(command: String, output: String)
 }
 
@@ -363,10 +365,10 @@ fn drop_trailing_slash(value: String) -> String {
 
 /// Download the selected image, land it in the post directory as the
 /// width-capped `featured-<W>x<H>` derivative, render the 1280x720 cover
-/// beside it, update every variant's frontmatter, and write the body
-/// figure into the default variant. Existing images are confirmed first —
-/// unless `--force` — and nothing on disk is touched before the image is
-/// downloaded.
+/// and the 1200x630 OpenGraph card beside it, update every variant's
+/// frontmatter, and write the body figure into the default variant.
+/// Existing images are confirmed first — unless `--force` — and nothing on
+/// disk is touched before the image is downloaded.
 pub fn run(
   post_selector: Option(String),
   blog: Bool,
@@ -408,7 +410,8 @@ pub fn run(
     [] -> Error(PostSourceMissing(post.directory <> "/index.djot"))
     variants -> {
       let featured = post.directory <> "/" <> featured_name
-      print_report(post, selected, featured, cover, meta, variants)
+      let opengraph = post.directory <> "/" <> opengraph_filename(ext)
+      print_report(post, selected, featured, cover, opengraph, meta, variants)
       Ok(Nil)
     }
   }
@@ -418,10 +421,10 @@ pub fn run(
 /// 1280-pixel standard, comfortable above the post body's 1000px column.
 const featured_width = 1280
 
-/// Land the downloaded bytes in the post directory. Both derivatives are
-/// rendered from a temporary download by the repository's own image
+/// Land the downloaded bytes in the post directory. All three derivatives
+/// are rendered from a temporary download by the repository's own image
 /// pipeline, and the temporary file is deleted afterwards — the post keeps
-/// only the two files it serves, each named with the size it is.
+/// only the files it serves, each named with the size it is.
 fn write_images(
   post post: Post,
   ext ext: String,
@@ -435,7 +438,15 @@ fn write_images(
   let outcome =
     result.try(written, fn(_) {
       result.try(render_cover(temp, cover), fn(_) {
-        render_resized(temp, post.directory <> "/featured", featured_width)
+        result.try(
+          render_opengraph(
+            temp,
+            post.directory <> "/" <> opengraph_filename(ext),
+          ),
+          fn(_) {
+            render_resized(temp, post.directory <> "/featured", featured_width)
+          },
+        )
       })
     })
   let _ = simplifile.delete(temp)
@@ -905,8 +916,9 @@ fn confirm_overwrite(post: Post, force: Bool) -> Result(Nil, Error) {
 }
 
 /// The images an earlier run of this tool left behind: the cover, the
-/// size-named featured derivative — any member of the `featured-` family —
-/// and the original the first version wrote unnamed.
+/// OpenGraph derivative, the size-named featured derivative — any member
+/// of the `featured-` family — and the original the first version wrote
+/// unnamed.
 fn previous_images(directory: String) -> List(String) {
   let entries = case simplifile.read_directory(directory) {
     Ok(names) -> names
@@ -918,17 +930,20 @@ fn previous_images(directory: String) -> List(String) {
 }
 
 /// Whether a post-directory entry is an image this tool replaces: the
-/// cover derivative, any size-named featured derivative, or the legacy
-/// unnamed original — always checked against the supported extensions, so
-/// nothing else in the directory is ever touched.
-fn is_replaced_image(name: String) -> Bool {
+/// cover derivative, the OpenGraph derivative, any size-named featured
+/// derivative, or the legacy unnamed original — always checked against
+/// the supported extensions, so nothing else in the directory is ever
+/// touched.
+pub fn is_replaced_image(name: String) -> Bool {
   case
     string.starts_with(name, "featured-"),
-    string.starts_with(name, "cover-1280x720.")
+    string.starts_with(name, "cover-1280x720."),
+    string.starts_with(name, "opengraph-1200x630.")
   {
-    True, _ -> is_supported_image_name(name)
-    _, True -> is_supported_image_name(name)
-    _, _ ->
+    True, _, _ -> is_supported_image_name(name)
+    _, True, _ -> is_supported_image_name(name)
+    _, _, True -> is_supported_image_name(name)
+    _, _, _ ->
       string.starts_with(name, "featured.") && is_supported_image_name(name)
   }
 }
@@ -968,6 +983,29 @@ fn render_cover(original: String, cover: String) -> Result(Nil, Error) {
   case simplifile.is_file(cover) {
     Ok(True) -> Ok(Nil)
     _ -> Error(CoverCommandFailed(command, output))
+  }
+}
+
+/// Render the 1200x630 OpenGraph derivative the same way: the repository's
+/// own image pipeline, the output file as the success signal, and
+/// absolute paths for the nested Taskfile's working directory.
+fn render_opengraph(
+  original: String,
+  derivative: String,
+) -> Result(Nil, Error) {
+  use cwd <- result.try(
+    simplifile.current_directory()
+    |> result.map_error(fn(reason) { CouldNotRead(".", reason) }),
+  )
+  let command =
+    "task -d tools/optimize opengraph -- "
+    <> absolute_path(original, cwd)
+    <> " "
+    <> absolute_path(derivative, cwd)
+  let output = shell_command(command)
+  case simplifile.is_file(derivative) {
+    Ok(True) -> Ok(Nil)
+    _ -> Error(OpengraphCommandFailed(command, output))
   }
 }
 
@@ -1338,6 +1376,16 @@ pub fn cover_filename(ext: String) -> String {
   }
 }
 
+/// The OpenGraph derivative's file name: the fixed 1200x630 social-card
+/// stem in the repository's derivative convention; an SVG source is
+/// rasterized, so it becomes a PNG.
+pub fn opengraph_filename(ext: String) -> String {
+  case ext {
+    "svg" -> "opengraph-1200x630.png"
+    _ -> "opengraph-1200x630." <> ext
+  }
+}
+
 /// A Commons file title without its `File:` namespace prefix, so the
 /// recorded title reads as the image's own name.
 pub fn plain_file_title(title: String) -> String {
@@ -1452,6 +1500,7 @@ fn print_report(
   selected: Selected,
   featured: String,
   cover: String,
+  opengraph: String,
   meta: Meta,
   variants: List(String),
 ) -> Nil {
@@ -1462,6 +1511,7 @@ fn print_report(
   io.println("Featured image ready in " <> post.directory)
   io.println("  featured:  " <> featured)
   io.println("  cover:     " <> cover)
+  io.println("  opengraph: " <> opengraph)
   io.println("  title:     " <> meta.title)
   io.println("  source:    " <> source)
   io.println("  author:    " <> meta.author)
@@ -1492,6 +1542,11 @@ pub fn describe_error(error: Error) -> String {
       "could not download " <> url <> ": " <> reason
     CoverCommandFailed(command, output) ->
       "the cover render failed; command: " <> command <> "; output: " <> output
+    OpengraphCommandFailed(command, output) ->
+      "the opengraph render failed; command: "
+      <> command
+      <> "; output: "
+      <> output
     ResizeCommandFailed(command, output) ->
       "the featured resize failed; command: "
       <> command

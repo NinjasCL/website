@@ -1997,6 +1997,19 @@ fn older_post_fixture() -> post.Post(Nil) {
   )
 }
 
+/// A post whose cover points at a directory the repository does not
+/// carry, so the og-image probe's result depends only on the injected
+/// file checker — the language argument lets one fixture stand for every
+/// variant of the same post.
+fn og_probe_post(language: option.Option(String)) -> post.Post(Nil) {
+  post.Post(
+    ..featured_post_fixture(option.Some("/blog/og-fixture/cover-1280x720.png")),
+    slug: "og-fixture",
+    url: "https://ninjas.cl/blog/og-fixture/",
+    language: language,
+  )
+}
+
 pub fn featured_post_follows_about_row_test() {
   // The home's post rows — the latest one and the featured one —
   // follow the Sobre nosotros structure: the figure leads before the
@@ -2258,13 +2271,14 @@ pub fn head_meta_suite_renders_on_every_page_test() {
       |> string.contains(
         "content=\"summary_large_image\" name=\"twitter:card\"",
       )
-    // The structured-data block ships unescaped with the Spanish
-    // description inside.
+    // The logo pages carry no size claim: the dimension metas belong to
+    // a post's social-card derivative alone.
+    assert string.contains(html, "og:image:width") == False
+    // The structured-data script ships on every page, unescaped, with
+    // the site's author and publisher inside.
     assert html |> string.contains("application/ld+json")
-    assert html
-      |> string.contains("\"headline\": \"Ninjas Chile (Ninjas.cl)\"")
-    assert html |> string.contains("\"datePublished\": \"2026-11-21\"")
-    assert html |> string.contains("por @CLSource.")
+    assert html |> string.contains("\"name\": \"@CLSource\"")
+    assert html |> string.contains("\"name\": \"Ninjas.cl\"")
     // The JetBrains Mono font ships from Google Fonts on every page: the
     // two preconnects and the stylesheet, before the site CSS.
     assert html
@@ -2280,6 +2294,30 @@ pub fn head_meta_suite_renders_on_every_page_test() {
         "href=\"https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap\" rel=\"stylesheet\"",
       )
   })
+
+  // The site-level structured-data block stays on the home and not-found
+  // pages: the site headline, the Spanish description, and the relaunch
+  // date.
+  list.each([home_html, not_found], fn(html) {
+    assert html
+      |> string.contains("\"headline\": \"Ninjas Chile (Ninjas.cl)\"")
+    assert html |> string.contains("\"datePublished\": \"2026-11-21\"")
+    assert html |> string.contains("por @CLSource.")
+  })
+
+  // A post page's structured data mirrors the post instead: its own
+  // headline, description, and last-update date, with its canonical URL
+  // as the page's identity.
+  assert post_html
+    |> string.contains("\"headline\": \"Bienvenidos a Ninjas.cl\"")
+  assert post_html
+    |> string.contains("\"description\": \"El sitio vuelve a estar en línea.\"")
+  assert post_html |> string.contains("\"datePublished\": \"2026-11-16\"")
+  assert post_html |> string.contains("\"dateModified\": \"2026-11-16\"")
+  assert post_html
+    |> string.contains(
+      "\"@id\": \"https://ninjas.cl/blog/bienvenidos-a-ninjas-cl/\"",
+    )
 
   // The mirrored fields: the home carries the site identity, the post
   // its own title and URL, and the not-found page its 404 title.
@@ -2304,6 +2342,155 @@ pub fn head_meta_suite_renders_on_every_page_test() {
   // The per-page meta description stays the only one.
   let pieces = string.split(home_html, "name=\"description\"")
   assert list.length(pieces) == 2
+}
+
+/// A post page's social image resolves through the file probe: the
+/// 1200x630 derivative beside the post's cover when the file exists, the
+/// site logo otherwise, and never anything but the logo when the post
+/// carries no featured image at all.
+pub fn post_og_image_follows_the_probe_test() {
+  let fixture = og_probe_post(option.None)
+
+  assert site.post_og_image_with_probe(fixture, fn(_) { True })
+    == site.SocialCard(
+      "https://ninjas.cl/blog/og-fixture/opengraph-1200x630.png",
+    )
+  assert site.post_og_image_with_probe(fixture, fn(_) { False })
+    == site.SiteLogo
+  assert site.post_og_image_with_probe(
+      featured_post_fixture(option.None),
+      fn(_) { True },
+    )
+    == site.SiteLogo
+
+  // Every language variant of a post shares one derivative, so all of a
+  // post's pages agree on the same image.
+  let shared = site.post_og_image_with_probe(fixture, fn(_) { True })
+  assert site.post_og_image_with_probe(og_probe_post(option.Some("en")), fn(_) {
+      True
+    })
+    == shared
+  assert site.post_og_image_with_probe(og_probe_post(option.Some("ja")), fn(_) {
+      True
+    })
+    == shared
+  assert site.post_og_image_with_probe(og_probe_post(option.Some("pt")), fn(_) {
+      True
+    })
+    == shared
+}
+
+/// The head's OpenGraph mirror follows the page's social image: a social
+/// card carries its absolute URL in both og:image and twitter:image with
+/// the fixed dimension metas, and the logo carries neither a post URL nor
+/// any size claim.
+pub fn page_og_image_metas_test() {
+  let card =
+    site.page(
+      title: "Historia",
+      description: "Una descripción.",
+      url: "https://ninjas.cl/blog/og-fixture/",
+      language: "es-CL",
+      og_locale: "es_CL",
+      og_image: site.SocialCard(
+        "https://ninjas.cl/blog/og-fixture/opengraph-1200x630.png",
+      ),
+      json_ld: site.site_json_ld,
+      body: [],
+    )
+    |> element.to_string
+
+  assert card
+    |> string.contains(
+      "content=\"https://ninjas.cl/blog/og-fixture/opengraph-1200x630.png\" property=\"og:image\"",
+    )
+  assert card
+    |> string.contains(
+      "content=\"https://ninjas.cl/blog/og-fixture/opengraph-1200x630.png\" name=\"twitter:image\"",
+    )
+  assert card
+    |> string.contains("content=\"1200\" property=\"og:image:width\"")
+  assert card
+    |> string.contains("content=\"630\" property=\"og:image:height\"")
+
+  let logo =
+    site.page(
+      title: "Historia",
+      description: "Una descripción.",
+      url: "https://ninjas.cl/blog/og-fixture/",
+      language: "es-CL",
+      og_locale: "es_CL",
+      og_image: site.SiteLogo,
+      json_ld: site.site_json_ld,
+      body: [],
+    )
+    |> element.to_string
+
+  assert logo
+    |> string.contains(
+      "content=\"https://ninjas.cl/logo_og.png\" property=\"og:image\"",
+    )
+  assert string.contains(logo, "og:image:width") == False
+  assert string.contains(logo, "og:image:height") == False
+}
+
+/// A post page whose derivative is absent keeps the logo in its head: the
+/// build-time probe falls back, so no page claims an image it cannot
+/// serve. The fixture's directory does not exist in the repository, so
+/// the probe's result is stable whatever the content tree carries.
+pub fn post_template_keeps_the_logo_without_a_derivative_test() {
+  let html =
+    site.post_template(og_probe_post(option.None), []) |> element.to_string
+
+  assert html
+    |> string.contains(
+      "content=\"https://ninjas.cl/logo_og.png\" property=\"og:image\"",
+    )
+  assert string.contains(html, "og:image:width") == False
+}
+
+/// A post page's structured-data block mirrors the post: its title as
+/// the headline, its description, its og image, its canonical URL, and
+/// its last-update date — with the author and publisher every page
+/// carries. The image follows the resolved social image, so a post with
+/// a derivative carries that and not the logo.
+pub fn post_json_ld_mirrors_the_post_test() {
+  let og_image =
+    site.SocialCard("https://ninjas.cl/blog/og-fixture/opengraph-1200x630.png")
+  let structured_data = site.post_json_ld(og_probe_post(option.None), og_image)
+
+  assert structured_data
+    |> string.contains("\"headline\": \"Bienvenidos a Ninjas.cl\"")
+  assert structured_data
+    |> string.contains("\"description\": \"El sitio vuelve a estar en línea.\"")
+  assert structured_data
+    |> string.contains("\"datePublished\": \"2026-11-16\"")
+  assert structured_data
+    |> string.contains("\"dateModified\": \"2026-11-16\"")
+  assert structured_data
+    |> string.contains(
+      "\"image\": [\"https://ninjas.cl/blog/og-fixture/opengraph-1200x630.png\"]",
+    )
+  assert structured_data
+    |> string.contains("\"@id\": \"https://ninjas.cl/blog/og-fixture/\"")
+  assert structured_data |> string.contains("\"name\": \"@CLSource\"")
+
+  // Without a derivative the block carries the logo instead.
+  let logo_data = site.post_json_ld(og_probe_post(option.None), site.SiteLogo)
+  assert logo_data
+    |> string.contains("\"image\": [\"https://ninjas.cl/logo_og.png\"]")
+}
+
+/// A title containing double quotes stays parseable JSON: every
+/// interpolated string is escaped on its way into the structured-data
+/// block, so the quotes never break out of their field.
+pub fn post_json_ld_escapes_quotes_test() {
+  let quoted =
+    post.Post(..og_probe_post(option.None), title: "Mi \"mejor\" entrada")
+  let structured_data = site.post_json_ld(quoted, site.SiteLogo)
+
+  assert structured_data
+    |> string.contains("\"headline\": \"Mi \\\"mejor\\\" entrada\"")
 }
 
 pub fn page_container_violet_wash_test() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Localize, optimize, and normalize ninjas.cl blog images.
 
-Run from the repository root through ``task optimize`` or the nested
+Run from the repository root through ``task images.optimize`` or the nested
 ``tools/optimize/Taskfile.yml``. The tool only ever reads from ``static/``;
 every write goes to ``blog/`` or the root website manifest. The manifest's
 SFTP cache is left intact for the upload planner.
@@ -33,6 +33,8 @@ MANIFEST_PATH = REPOSITORY_ROOT / "website-manifest.json"
 
 COVER_SIZE = (1280, 720)
 COVER_MARKER = "-1280x720"
+OPENGRAPH_SIZE = (1200, 630)
+OPENGRAPH_NAME = "opengraph-1200x630"
 WELCOME_SLUG = "bienvenidos-a-ninjas-cl"
 LOGO_RELATIVE_PATH = "img/Ninjas.png"
 USER_AGENT = "Mozilla/5.0 (compatible; ninjas.cl image optimizer)"
@@ -47,6 +49,7 @@ FORMAT_BY_EXTENSION = {
 }
 
 FEATURED_RE = re.compile(r"^(featured_image:\s*)(\S+)(\s*(?:#.*)?)$", re.MULTILINE)
+DATE_RE = re.compile(r"^date:\s*(.+?)\s*$", re.MULTILINE)
 INLINE_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\((https?://[^\s)]+)\)")
 COVER_FILE_RE = re.compile(
     r"^(?P<stem>.*)" + re.escape(COVER_MARKER) + r"\.(?P<ext>png|jpe?g|webp|avif|gif)$",
@@ -62,6 +65,7 @@ class Stats:
     copied: int = 0
     optimized: int = 0
     covers: int = 0
+    opengraphs: int = 0
     rewritten: int = 0
     skipped: int = 0
     pending: int = 0
@@ -75,6 +79,7 @@ class Context:
     downloader: Downloader
     stats: Stats = field(default_factory=Stats)
     optimized_paths: set[str] = field(default_factory=set)
+    rendered_covers: set[str] = field(default_factory=set)
 
 
 def new_manifest() -> dict:
@@ -83,6 +88,7 @@ def new_manifest() -> dict:
         "images": {},
         "downloads": {},
         "covers": {},
+        "opengraph": {},
         "posts": {},
         "latest_post": {},
         "ftp": {"files": {}},
@@ -95,7 +101,7 @@ def load_manifest(path: Path) -> dict:
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if manifest.get("version") != 1:
         raise ValueError(f"unsupported manifest version in {path}")
-    for key in ("images", "downloads", "covers", "posts", "latest_post"):
+    for key in ("images", "downloads", "covers", "opengraph", "posts", "latest_post"):
         manifest.setdefault(key, {})
     ftp = manifest.setdefault("ftp", {})
     ftp.setdefault("files", {})
@@ -108,6 +114,7 @@ def save_manifest(path: Path, manifest: dict) -> None:
         "images": dict(sorted(manifest["images"].items())),
         "downloads": dict(sorted(manifest["downloads"].items())),
         "covers": dict(sorted(manifest["covers"].items())),
+        "opengraph": dict(sorted(manifest["opengraph"].items())),
         # The build writes post dates newest first; keep that order intact.
         "posts": dict(manifest["posts"].items()),
         "latest_post": dict(manifest["latest_post"].items()),
@@ -167,6 +174,17 @@ def cover_derivative_path(original: Path) -> Path:
     if extension == ".svg":
         extension = ".png"
     return original.with_name(f"{original.stem}{COVER_MARKER}{extension}")
+
+
+def opengraph_derivative_path(original: Path) -> Path:
+    """The post's OpenGraph derivative: one fixed name per directory, so
+    the site can derive it from the cover without knowing the original's
+    stem. The extension follows the original like a cover's, SVG included.
+    """
+    extension = original.suffix.lower()
+    if extension == ".svg":
+        extension = ".png"
+    return original.with_name(f"{OPENGRAPH_NAME}{extension}")
 
 
 def save_settings(image_format: str) -> dict:
@@ -229,9 +247,13 @@ def optimize_image_bytes(data: bytes, image_format: str) -> bytes:
         return buffer.getvalue()
 
 
-def render_cover_bytes(data: bytes, image_format: str) -> bytes:
+def render_fitted_bytes(data: bytes, image_format: str, size: tuple[int, int]) -> bytes:
+    """A center-focused fill crop: the source scales to cover ``size`` —
+    upscaling a small original rather than letterboxing — and the crop
+    keeps the frame's center.
+    """
     if image_format == "SVG":
-        return render_svg_cover_bytes(data)
+        return render_svg_fitted_bytes(data, size)
     with Image.open(io.BytesIO(data)) as image:
         image.load()
         source = image
@@ -240,11 +262,22 @@ def render_cover_bytes(data: bytes, image_format: str) -> bytes:
             source = source.convert("RGBA" if has_alpha else "RGB")
         fitted = ImageOps.fit(
             source,
-            COVER_SIZE,
+            size,
             method=Image.Resampling.LANCZOS,
             centering=(0.5, 0.5),
         )
         return encode_image(fitted, image_format)
+
+
+def render_cover_bytes(data: bytes, image_format: str) -> bytes:
+    return render_fitted_bytes(data, image_format, COVER_SIZE)
+
+
+def render_opengraph_bytes(data: bytes, image_format: str) -> bytes:
+    """The 1.91:1 social-card frame the head's OpenGraph fields point at,
+    rendered with the cover's own fill-crop semantics.
+    """
+    return render_fitted_bytes(data, image_format, OPENGRAPH_SIZE)
 
 
 def parse_svg_size(svg: str) -> tuple[float, float]:
@@ -268,21 +301,21 @@ def parse_svg_size(svg: str) -> tuple[float, float]:
     raise ValueError("SVG has no usable viewBox or width/height")
 
 
-def render_svg_cover_bytes(data: bytes) -> bytes:
+def render_svg_fitted_bytes(data: bytes, size: tuple[int, int]) -> bytes:
     try:
         from resvg_py import svg_to_bytes
     except ImportError as error:  # pragma: no cover - dependency is pinned
-        raise RuntimeError("resvg-py is required to rasterize SVG covers") from error
+        raise RuntimeError("resvg-py is required to rasterize SVG derivatives") from error
 
     svg = data.decode("utf-8")
     width, height = parse_svg_size(svg)
-    scale = max(COVER_SIZE[0] / width, COVER_SIZE[1] / height)
+    scale = max(size[0] / width, size[1] / height)
     rendered = svg_to_bytes(
         svg_string=svg,
         width=max(1, round(width * scale)),
         height=max(1, round(height * scale)),
     )
-    return render_cover_bytes(rendered, "PNG")
+    return render_fitted_bytes(rendered, "PNG", size)
 
 
 def render_resize_bytes(
@@ -320,6 +353,25 @@ def render_resize_bytes(
 
 def post_files(root: Path) -> list[Path]:
     return sorted((root / "blog").glob("*/index*.djot"))
+
+
+def latest_post_slug(root: Path) -> str | None:
+    """The most recently updated published post, by its frontmatter date.
+
+    The dates are ISO-shaped, so their prefixes compare lexically; this is
+    the on-demand command's default target, not the manifest's own
+    newest-first record.
+    """
+    newest_slug = None
+    newest_date = ""
+    for post in post_files(root):
+        match = DATE_RE.search(post.read_text(encoding="utf-8"))
+        if match is None:
+            continue
+        if match.group(1) > newest_date:
+            newest_date = match.group(1)
+            newest_slug = post.parent.name
+    return newest_slug
 
 
 def remote_urls(text: str) -> list[str]:
@@ -445,9 +497,20 @@ def copy_welcome_logo(context: Context) -> None:
                 context.stats.rewritten += 1
 
 
+def is_opengraph_derivative(path: Path) -> bool:
+    """OpenGraph derivatives are final renders like covers: the catalog
+    must never re-encode them.
+    """
+    return path.name.lower().startswith(f"{OPENGRAPH_NAME}.")
+
+
 def optimize_images(context: Context) -> None:
     for path in sorted((context.root / "blog").rglob("*")):
-        if not path.is_file() or is_cover_derivative(path):
+        if (
+            not path.is_file()
+            or is_cover_derivative(path)
+            or is_opengraph_derivative(path)
+        ):
             continue
         image_format = format_for_path(path)
         if image_format is None:
@@ -538,6 +601,9 @@ def ensure_covers(context: Context) -> None:
                     atomic_write_bytes(derivative, cover_bytes)
                     context.manifest["images"][derivative_relative] = sha256_bytes(cover_bytes)
                     context.manifest["covers"][original_relative] = derivative_relative
+                    # The OpenGraph step crops a fresh source when the cover
+                    # it points at was just rendered.
+                    context.rendered_covers.add(derivative_relative)
                     context.stats.covers += 1
 
             site_path = public_path(derivative_relative)
@@ -552,6 +618,98 @@ def ensure_covers(context: Context) -> None:
 
         if changed and not context.check_only:
             atomic_write_text(post, "".join(lines))
+
+
+def ensure_opengraph(context: Context, only: set[str] | None = None) -> None:
+    """Render the 1200x630 social-card derivative for every post's cover.
+
+    The crop's source is the original image whenever it still exists — the
+    1.91:1 frame takes its own slice of the uncropped picture — and the
+    cover when it does not, as happens for posts whose original a featured
+    download replaced with size-named derivatives. The derivative has one
+    fixed name per post directory, so the site can locate it from the
+    frontmatter cover without knowing the original's stem. ``only`` limits
+    the step to a set of post slugs for the on-demand command.
+    """
+    originals_by_cover = {
+        derivative: original
+        for original, derivative in context.manifest["covers"].items()
+    }
+    for post in post_files(context.root):
+        slug = post.parent.name
+        if only is not None and slug not in only:
+            continue
+        lines = post.read_text(encoding="utf-8").splitlines(keepends=True)
+
+        for line in lines:
+            body = line.rstrip("\r\n")
+            match = FEATURED_RE.match(body)
+            if match is None or match.group(2).startswith(("http://", "https://")):
+                continue
+
+            value = match.group(2)
+            if is_derivative_reference(value):
+                cover_relative = resolve_cover_original(value, slug)
+                original_relative = originals_by_cover.get(cover_relative)
+            else:
+                original_relative = resolve_cover_original(value, slug)
+                cover_relative = (
+                    context.manifest["covers"].get(original_relative)
+                    or cover_derivative_path(Path(original_relative)).as_posix()
+                )
+
+            source_relative = original_relative
+            if source_relative is not None and not (
+                context.root / source_relative
+            ).is_file():
+                source_relative = None
+            if source_relative is None:
+                source_relative = cover_relative
+            source = context.root / source_relative
+            if not source.is_file():
+                if context.check_only:
+                    context.stats.pending += 1
+                    continue
+                raise FileNotFoundError(f"opengraph source is missing: {source}")
+
+            derivative_relative = opengraph_derivative_path(
+                Path(cover_relative)
+            ).as_posix()
+            derivative = context.root / derivative_relative
+
+            image_format = format_for_path(source)
+            if image_format is None and source.suffix.lower() == ".svg":
+                image_format = "SVG"
+            if image_format is None:
+                raise ValueError(f"unsupported opengraph source: {source}")
+
+            derivative_missing = (
+                context.manifest["opengraph"].get(cover_relative)
+                != derivative_relative
+                or not derivative.is_file()
+            )
+            derivative_stale = (
+                not derivative_missing
+                and context.manifest["images"].get(derivative_relative)
+                != sha256_file(derivative)
+            )
+            source_stale = (
+                source_relative in context.optimized_paths
+                or source_relative in context.rendered_covers
+            )
+            if derivative_missing or derivative_stale or source_stale:
+                if context.check_only:
+                    context.stats.pending += 1
+                else:
+                    opengraph_bytes = render_opengraph_bytes(
+                        source.read_bytes(), image_format
+                    )
+                    atomic_write_bytes(derivative, opengraph_bytes)
+                    context.manifest["images"][derivative_relative] = sha256_bytes(
+                        opengraph_bytes
+                    )
+                    context.manifest["opengraph"][cover_relative] = derivative_relative
+                    context.stats.opengraphs += 1
 
 
 def run(
@@ -570,6 +728,7 @@ def run(
     localize_references(context)
     optimize_images(context)
     ensure_covers(context)
+    ensure_opengraph(context)
     if not check_only:
         save_manifest(root / MANIFEST_PATH.name, context.manifest)
     return context.stats
@@ -580,7 +739,7 @@ def print_summary(stats: Stats, *, check_only: bool) -> None:
     print(
         f"{verb}: {stats.downloaded} downloads, {stats.copied} copies, "
         f"{stats.optimized} optimized images, {stats.covers} covers, "
-        f"{stats.rewritten} reference rewrites"
+        f"{stats.opengraphs} opengraph images, {stats.rewritten} reference rewrites"
     )
     if check_only:
         print(f"Pending work: {stats.pending}")
@@ -610,6 +769,89 @@ def cover_command(argv: list[str]) -> int:
     cover_bytes = render_cover_bytes(original.read_bytes(), image_format or "SVG")
     atomic_write_bytes(derivative, cover_bytes)
     print(f"cover: {derivative}")
+    return 0
+
+
+def opengraph_command(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="optimize.py opengraph",
+        description="Render the 1200x630 center-crop OpenGraph derivative of one image, or of a post's featured image.",
+    )
+    parser.add_argument(
+        "original",
+        type=Path,
+        nargs="?",
+        help="the source image to crop (omit with --post or --all)",
+    )
+    parser.add_argument(
+        "derivative",
+        type=Path,
+        nargs="?",
+        help="output path (default: opengraph-1200x630.<ext> beside the source)",
+    )
+    parser.add_argument(
+        "--post",
+        metavar="SLUG",
+        default=None,
+        help="render the OpenGraph derivative of one published post",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="render the OpenGraph derivative of every published post",
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=REPOSITORY_ROOT,
+        help="repository root for the post modes",
+    )
+    arguments = parser.parse_args(argv)
+
+    modes = [
+        arguments.original is not None,
+        arguments.post is not None,
+        arguments.all,
+    ]
+    if modes.count(True) > 1:
+        raise ValueError("choose one of: an image path, --post SLUG, or --all")
+
+    if arguments.original is not None:
+        original = arguments.original
+        image_format = format_for_path(original)
+        if image_format is None and original.suffix.lower() != ".svg":
+            raise ValueError(f"unsupported image type: {original.name}")
+        derivative = arguments.derivative or opengraph_derivative_path(original)
+        opengraph_bytes = render_opengraph_bytes(
+            original.read_bytes(), image_format or "SVG"
+        )
+        atomic_write_bytes(derivative, opengraph_bytes)
+        print(f"opengraph: {derivative}")
+        return 0
+
+    root = arguments.root
+    if arguments.all:
+        only = None
+    elif arguments.post is not None:
+        if not (root / "blog" / arguments.post).is_dir():
+            raise ValueError(f"no post found for: {arguments.post}")
+        only = {arguments.post}
+    else:
+        slug = latest_post_slug(root)
+        if slug is None:
+            raise ValueError("no published post with a date was found")
+        print(
+            f"opengraph: no post given, "
+            f"using the most recently updated post: {slug}"
+        )
+        only = {slug}
+
+    context = Context(
+        root, load_manifest(root / MANIFEST_PATH.name), False, download_bytes
+    )
+    ensure_opengraph(context, only=only)
+    save_manifest(root / MANIFEST_PATH.name, context.manifest)
+    print(f"opengraph: {context.stats.opengraphs} rendered")
     return 0
 
 
@@ -654,6 +896,12 @@ def main(argv: list[str] | None = None) -> int:
     if arguments[:1] == ["cover"]:
         try:
             return cover_command(arguments[1:])
+        except Exception as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+    if arguments[:1] == ["opengraph"]:
+        try:
+            return opengraph_command(arguments[1:])
         except Exception as error:
             print(f"error: {error}", file=sys.stderr)
             return 2

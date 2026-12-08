@@ -166,6 +166,27 @@ pub fn cover_filenames_follow_the_derivative_convention_test() {
   assert featured.cover_filename("svg") == "cover-1280x720.png"
 }
 
+/// The OpenGraph derivative follows the same convention as the cover: the
+/// fixed 1200x630 social-card stem with the source's own extension, and a
+/// PNG when the source is an SVG the pipeline rasterizes.
+pub fn opengraph_filenames_follow_the_derivative_convention_test() {
+  assert featured.opengraph_filename("jpg") == "opengraph-1200x630.jpg"
+  assert featured.opengraph_filename("svg") == "opengraph-1200x630.png"
+}
+
+/// A re-run replaces every image an earlier run left behind — the cover,
+/// the OpenGraph derivative, the size-named featured family, and the
+/// legacy unnamed original — and nothing else in the directory.
+pub fn replaced_images_cover_all_derivatives_test() {
+  assert featured.is_replaced_image("cover-1280x720.png")
+  assert featured.is_replaced_image("opengraph-1200x630.jpg")
+  assert featured.is_replaced_image("featured-1280x853.png")
+  assert featured.is_replaced_image("featured.png")
+  assert featured.is_replaced_image("photo.tiff") == False
+  assert featured.is_replaced_image("notes.txt") == False
+  assert featured.is_replaced_image("opengraph-1200x630.txt") == False
+}
+
 pub fn meta_titles_read_as_the_images_own_name_test() {
   assert featured.plain_file_title("File:Lago del Rey.jpg")
     == "Lago del Rey.jpg"

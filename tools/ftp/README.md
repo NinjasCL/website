@@ -63,7 +63,7 @@ task upload       # optimize images, build, plan, upload, then commit
 
 `task upload` does the following:
 
-1. `task optimize` localizes and optimizes post images.
+1. `task images.optimize` localizes and optimizes post images.
 2. `task build` regenerates `dist/` from scratch.
 3. `tools/ftp/ftp-sync --dist dist plan` writes the change list to a temporary
    file.

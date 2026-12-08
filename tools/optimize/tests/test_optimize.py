@@ -55,14 +55,18 @@ class OptimizerTestCase(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def write_post(self, slug: str, featured: str, body: str = "") -> Path:
+    def write_post(
+        self, slug: str, featured: str, body: str = "", date: str | None = None
+    ) -> Path:
         directory = self.root / "blog" / slug
         directory.mkdir(parents=True, exist_ok=True)
         post = directory / "index.djot"
+        dated = f"date: {date}\n" if date is not None else ""
         post.write_text(
             "---\n"
             f"featured_image: {featured}\n"
-            "---\n\n"
+            + dated
+            + "---\n\n"
             + body
             + "\n",
             encoding="utf-8",
@@ -150,6 +154,47 @@ class OptimizerTestCase(unittest.TestCase):
             self.assertEqual(rendered.size, (1280, 720))
             self.assertEqual(rendered.convert("RGB").getpixel((640, 360)), (255, 0, 0))
 
+    def test_opengraph_derivative_is_1200x630_and_center_focused(self) -> None:
+        image = Image.new("RGB", (200, 100), (255, 255, 255))
+        ImageDraw.Draw(image).rectangle((95, 45, 105, 55), fill=(0, 0, 0))
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG", compress_level=0)
+
+        derivative = optimize.render_opengraph_bytes(buffer.getvalue(), "PNG")
+        with Image.open(io.BytesIO(derivative)) as rendered:
+            self.assertEqual(rendered.size, optimize.OPENGRAPH_SIZE)
+            self.assertEqual(rendered.getpixel((600, 315)), (0, 0, 0))
+
+    def test_opengraph_derivative_fills_a_small_original(self) -> None:
+        derivative = optimize.render_opengraph_bytes(
+            encoded_image("PNG", size=(24, 12)), "PNG"
+        )
+        with Image.open(io.BytesIO(derivative)) as rendered:
+            self.assertEqual(rendered.size, optimize.OPENGRAPH_SIZE)
+
+    def test_svg_opengraph_derivative_is_rasterized_to_png(self) -> None:
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+            '<rect width="100" height="100" fill="#ff0000"/></svg>'
+        )
+        derivative = optimize.render_opengraph_bytes(svg.encode("utf-8"), "SVG")
+        with Image.open(io.BytesIO(derivative)) as rendered:
+            self.assertEqual(rendered.format, "PNG")
+            self.assertEqual(rendered.size, optimize.OPENGRAPH_SIZE)
+            self.assertEqual(
+                rendered.convert("RGB").getpixel((600, 315)), (255, 0, 0)
+            )
+
+    def test_opengraph_derivative_path_names_the_fixed_file(self) -> None:
+        self.assertEqual(
+            optimize.opengraph_derivative_path(Path("blog/story/cover.jpg")),
+            Path("blog/story/opengraph-1200x630.jpg"),
+        )
+        self.assertEqual(
+            optimize.opengraph_derivative_path(Path("blog/story/diagram.svg")),
+            Path("blog/story/opengraph-1200x630.png"),
+        )
+
     def test_cover_command_renders_an_explicit_derivative(self) -> None:
         original = self.root / "blog" / "story" / "featured.jpg"
         original.parent.mkdir(parents=True)
@@ -182,6 +227,42 @@ class OptimizerTestCase(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             optimize.cover_command([str(original)])
+
+    def test_opengraph_command_renders_an_explicit_derivative(self) -> None:
+        original = self.root / "blog" / "story" / "featured.jpg"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(encoded_image("JPEG", size=(64, 48)))
+        derivative = original.with_name("opengraph-1200x630.jpg")
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = optimize.opengraph_command([str(original), str(derivative)])
+
+        self.assertEqual(code, 0)
+        with Image.open(derivative) as rendered:
+            self.assertEqual(rendered.size, optimize.OPENGRAPH_SIZE)
+        self.assertIn("opengraph-1200x630.jpg", output.getvalue())
+
+    def test_opengraph_command_defaults_to_the_conventional_derivative(self) -> None:
+        original = self.root / "blog" / "story" / "cover.png"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(encoded_image("PNG", size=(64, 48)))
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = optimize.opengraph_command([str(original)])
+
+        self.assertEqual(code, 0)
+        with Image.open(original.with_name("opengraph-1200x630.png")) as rendered:
+            self.assertEqual(rendered.size, optimize.OPENGRAPH_SIZE)
+
+    def test_opengraph_command_rejects_unsupported_images(self) -> None:
+        original = self.root / "blog" / "story" / "notes.txt"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"not an image")
+
+        with self.assertRaises(ValueError):
+            optimize.opengraph_command([str(original)])
 
     def test_resize_command_shrinks_to_the_target_width(self) -> None:
         original = self.root / "blog" / "story" / "featured.jpg"
@@ -349,6 +430,145 @@ class OptimizerTestCase(unittest.TestCase):
         self.assertEqual(
             manifest["covers"]["blog/story/cover.png"],
             "blog/story/cover-1280x720.png",
+        )
+
+    def test_full_run_creates_opengraph_derivative(self) -> None:
+        source = encoded_image("PNG")
+        (self.root / "blog" / "story").mkdir(parents=True)
+        (self.root / "blog" / "story" / "cover.png").write_bytes(source)
+        post = self.write_post("story", "/blog/story/cover.png")
+
+        optimize.run(self.root)
+
+        derivative = self.root / "blog" / "story" / "opengraph-1200x630.png"
+        with Image.open(derivative) as image:
+            self.assertEqual(image.size, optimize.OPENGRAPH_SIZE)
+        manifest = optimize.load_manifest(self.root / "website-manifest.json")
+        self.assertEqual(
+            manifest["opengraph"]["blog/story/cover-1280x720.png"],
+            "blog/story/opengraph-1200x630.png",
+        )
+
+    def test_opengraph_second_run_skips(self) -> None:
+        (self.root / "blog" / "story").mkdir(parents=True)
+        (self.root / "blog" / "story" / "cover.png").write_bytes(encoded_image("PNG"))
+        self.write_post("story", "/blog/story/cover.png")
+
+        first = optimize.run(self.root)
+        self.assertGreaterEqual(first.opengraphs, 1)
+        derivative = self.root / "blog" / "story" / "opengraph-1200x630.png"
+        rendered = derivative.read_bytes()
+
+        second = optimize.run(self.root)
+        self.assertEqual(second.opengraphs, 0)
+        self.assertEqual(derivative.read_bytes(), rendered)
+
+    def test_opengraph_re_renders_when_the_original_changes(self) -> None:
+        (self.root / "blog" / "story").mkdir(parents=True)
+        (self.root / "blog" / "story" / "cover.png").write_bytes(encoded_image("PNG"))
+        self.write_post("story", "/blog/story/cover.png")
+
+        optimize.run(self.root)
+        derivative = self.root / "blog" / "story" / "opengraph-1200x630.png"
+        rendered = derivative.read_bytes()
+
+        (self.root / "blog" / "story" / "cover.png").write_bytes(
+            encoded_image("PNG", color=(10, 200, 10))
+        )
+        third = optimize.run(self.root)
+
+        self.assertGreaterEqual(third.opengraphs, 1)
+        self.assertNotEqual(derivative.read_bytes(), rendered)
+
+    def test_opengraph_falls_back_to_the_cover_when_no_original(self) -> None:
+        cover = self.root / "blog" / "story" / "cover-1280x720.png"
+        cover.parent.mkdir(parents=True)
+        cover.write_bytes(optimize.render_cover_bytes(encoded_image("PNG"), "PNG"))
+        self.write_post("story", "/blog/story/cover-1280x720.png")
+
+        stats = optimize.run(self.root)
+
+        self.assertGreaterEqual(stats.opengraphs, 1)
+        derivative = self.root / "blog" / "story" / "opengraph-1200x630.png"
+        with Image.open(derivative) as image:
+            self.assertEqual(image.size, optimize.OPENGRAPH_SIZE)
+        manifest = optimize.load_manifest(self.root / "website-manifest.json")
+        self.assertEqual(
+            manifest["opengraph"]["blog/story/cover-1280x720.png"],
+            "blog/story/opengraph-1200x630.png",
+        )
+
+    def test_opengraph_post_mode_renders_one_post(self) -> None:
+        for slug in ("first", "second"):
+            (self.root / "blog" / slug).mkdir(parents=True)
+            (self.root / "blog" / slug / "cover.png").write_bytes(encoded_image("PNG"))
+            self.write_post(slug, f"/blog/{slug}/cover.png")
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = optimize.opengraph_command(
+                ["--post", "second", "--root", str(self.root)]
+            )
+
+        self.assertEqual(code, 0)
+        self.assertTrue(
+            (self.root / "blog" / "second" / "opengraph-1200x630.png").is_file()
+        )
+        self.assertFalse(
+            (self.root / "blog" / "first" / "opengraph-1200x630.png").exists()
+        )
+        manifest = optimize.load_manifest(self.root / "website-manifest.json")
+        self.assertEqual(
+            manifest["opengraph"]["blog/second/cover-1280x720.png"],
+            "blog/second/opengraph-1200x630.png",
+        )
+
+    def test_opengraph_post_mode_defaults_to_the_latest_post(self) -> None:
+        dates = {
+            "older": "2024-01-01 00:00:00 +00:00",
+            "newest": "2026-12-07 10:55:47 +00:00",
+        }
+        for slug, date in dates.items():
+            (self.root / "blog" / slug).mkdir(parents=True)
+            (self.root / "blog" / slug / "cover.png").write_bytes(encoded_image("PNG"))
+            self.write_post(slug, f"/blog/{slug}/cover.png", date=date)
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = optimize.opengraph_command(["--root", str(self.root)])
+
+        self.assertEqual(code, 0)
+        self.assertIn("newest", output.getvalue())
+        self.assertTrue(
+            (self.root / "blog" / "newest" / "opengraph-1200x630.png").is_file()
+        )
+        self.assertFalse(
+            (self.root / "blog" / "older" / "opengraph-1200x630.png").exists()
+        )
+
+    def test_opengraph_all_mode_renders_every_post(self) -> None:
+        for slug in ("first", "second"):
+            (self.root / "blog" / slug).mkdir(parents=True)
+            (self.root / "blog" / slug / "cover.png").write_bytes(encoded_image("PNG"))
+            self.write_post(slug, f"/blog/{slug}/cover.png")
+
+        code = optimize.opengraph_command(["--all", "--root", str(self.root)])
+
+        self.assertEqual(code, 0)
+        for slug in ("first", "second"):
+            self.assertTrue(
+                (self.root / "blog" / slug / "opengraph-1200x630.png").is_file()
+            )
+
+    def test_opengraph_post_mode_rejects_an_unknown_post(self) -> None:
+        (self.root / "blog" / "story").mkdir(parents=True)
+        (self.root / "blog" / "story" / "cover.png").write_bytes(encoded_image("PNG"))
+        self.write_post("story", "/blog/story/cover.png")
+
+        with self.assertRaises(ValueError):
+            optimize.opengraph_command(["--post", "missing", "--root", str(self.root)])
+        self.assertFalse(
+            (self.root / "blog" / "story" / "opengraph-1200x630.png").exists()
         )
 
     def test_ftp_cache_survives_an_optimization_run(self) -> None:

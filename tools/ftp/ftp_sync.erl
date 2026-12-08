@@ -243,6 +243,7 @@ new_manifest() ->
       <<"images">> => #{},
       <<"downloads">> => #{},
       <<"covers">> => #{},
+      <<"opengraph">> => #{},
       <<"posts">> => #{},
       <<"latest_post">> => #{},
       <<"ftp">> => #{<<"files">> => #{}}}.
@@ -268,6 +269,7 @@ ensure_sections(Manifest) ->
     Images = ensure_map(<<"images">>, Manifest),
     Downloads = ensure_map(<<"downloads">>, Manifest),
     Covers = ensure_map(<<"covers">>, Manifest),
+    Opengraph = ensure_map(<<"opengraph">>, Manifest),
     Posts = ensure_map(<<"posts">>, Manifest),
     LatestPost = ensure_map(<<"latest_post">>, Manifest),
     Ftp = ensure_map(<<"ftp">>, Manifest),
@@ -275,6 +277,7 @@ ensure_sections(Manifest) ->
     Manifest#{<<"images">> => Images,
               <<"downloads">> => Downloads,
               <<"covers">> => Covers,
+              <<"opengraph">> => Opengraph,
               <<"posts">> => Posts,
               <<"latest_post">> => LatestPost,
               <<"ftp">> => Ftp#{<<"files">> => Files}}.
@@ -295,6 +298,7 @@ pretty_manifest(Manifest) ->
              {<<"images">>, maps:get(<<"images">>, Manifest, #{})},
              {<<"downloads">>, maps:get(<<"downloads">>, Manifest, #{})},
              {<<"covers">>, maps:get(<<"covers">>, Manifest, #{})},
+             {<<"opengraph">>, maps:get(<<"opengraph">>, Manifest, #{})},
              {<<"posts">>, maps:get(<<"posts">>, Manifest, #{})},
              {<<"latest_post">>, maps:get(<<"latest_post">>, Manifest, #{})},
              {<<"ftp">>, #{<<"files">> => maps:get(<<"files">>, Ftp, #{})}}],

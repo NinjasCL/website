@@ -31,6 +31,12 @@ tasks:
     cmds:
       - uv run --project "{{.TASKFILE_DIR}}" python "{{.TASKFILE_DIR}}/optimize.py" cover {{.CLI_ARGS}}
 
+  opengraph:
+    desc: Render the 1200x630 OpenGraph derivative of one image, a post, or every post
+    deps: [install]
+    cmds:
+      - uv run --project "{{.TASKFILE_DIR}}" python "{{.TASKFILE_DIR}}/optimize.py" opengraph {{.CLI_ARGS}}
+
   resize:
     desc: Render the width-capped proportional derivative of one image
     deps: [install]

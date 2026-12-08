@@ -11,15 +11,15 @@ Gleam source for the [ninjas.cl](https://ninjas.cl/) site, built with
 Task shortcuts:
 
 ```sh
-task setup    # Verify Gleam/Erlang and install dependencies
-task build    # Generate the static site into ./dist
-task optimize # Localize, optimize, and normalize blog images
-task dev      # Start the dev server at http://127.0.0.1:3000
-task upload   # Optimize, build, and upload changed dist/ files over SFTP
+task setup           # Verify Gleam/Erlang and install dependencies
+task build           # Generate the static site into ./dist
+task images.optimize # Localize, optimize, and normalize blog images
+task dev             # Start the dev server at http://127.0.0.1:3000
+task upload          # Optimize, build, and upload changed dist/ files over SFTP
 ```
 
 Running `task` with no arguments runs `build`. Short aliases are available:
-`task s` for `setup`, `task b` for `build`, `task o` for `optimize`, `task d`
+`task s` for `setup`, `task b` for `build`, `task o` for `images.optimize`, `task d`
 for `dev`, and `task u` for `upload`.
 
 ## Uploading
@@ -57,7 +57,7 @@ EUnit tests live in `tools/ftp/`; run the tests with
 
 ## Images
 
-Post images are local to each post. `task optimize` downloads any remote image
+Post images are local to each post. `task images.optimize` downloads any remote image
 referenced by a post into `blog/<slug>/`, optimizes every supported raster
 image under `blog/`, and writes a `<stem>-1280x720.<ext>` center-cropped
 derivative for every `featured_image`. The original stays for inline figures;
