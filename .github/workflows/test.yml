@@ -18,6 +18,10 @@ jobs:
           gleam-version: "1.18.1"
           rebar3-version: "3"
           # elixir-version: "1"
+      # The fs application (pulled in through blogatto's filespy) looks for
+      # the inotifywait backend on Linux when the test VM boots; installing
+      # it keeps the test log free of the "backend port not found" report.
+      - run: sudo apt-get update && sudo apt-get install -y inotify-tools
       - run: gleam deps download
       - run: gleam test
       - run: gleam format --check src test

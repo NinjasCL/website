@@ -9,6 +9,7 @@
 import gleam/int
 import gleam/list
 import gleam/option.{type Option}
+import gleam/order
 import gleam/result
 import gleam/string
 import gleam/time/calendar
@@ -106,7 +107,10 @@ fn draft_selection(
 
 /// Pick the most recently modified draft directory. The source file's mtime
 /// is used when available so edits move a draft to the top; the directory
-/// mtime is the fallback for drafts that only contain assets.
+/// mtime is the fallback for drafts that only contain assets. Mtimes have
+/// one-second granularity, so drafts edited within the same second tie:
+/// the tie breaks alphabetically by slug, never by the order the directory
+/// happens to list its entries in.
 pub fn most_recent_draft(directory: String) -> Result(String, Error) {
   use entries <- result.try(
     simplifile.read_directory(directory)
@@ -118,15 +122,27 @@ pub fn most_recent_draft(directory: String) -> Result(String, Error) {
 
   case drafts {
     [] -> Error(NoDraftsFound)
-    [first, ..rest] ->
-      Ok(
-        list.fold(rest, first, fn(current, candidate) {
-          case candidate.mtime >= current.mtime {
-            True -> candidate
-            False -> current
-          }
-        }).slug,
-      )
+    [first, ..rest] -> Ok(list.fold(rest, first, more_recent).slug)
+  }
+}
+
+/// The more recent of two candidates: a strictly newer mtime wins, and an
+/// exact mtime tie (same-second edits) breaks alphabetically by slug so the
+/// pick stays deterministic across operating systems and filesystems.
+fn more_recent(
+  current: DraftCandidate,
+  candidate: DraftCandidate,
+) -> DraftCandidate {
+  case candidate.mtime > current.mtime {
+    True -> candidate
+    False ->
+      case
+        candidate.mtime == current.mtime
+        && string.compare(candidate.slug, current.slug) == order.Lt
+      {
+        True -> candidate
+        False -> current
+      }
   }
 }
 

@@ -45,15 +45,60 @@ pub fn draft_promotion_rejects_extra_arguments_test() {
     == Error(drafts.InvalidArguments("usage: task draft.preview -- [slug]"))
 }
 
+/// Pin a fixture file's modification time to a POSIX timestamp in seconds
+/// through the drafts FFI shim, so latest-draft tests control their
+/// fixtures' recency instead of racing the one-second mtime granularity
+/// against the wall clock.
+@external(erlang, "drafts_ffi", "set_mtime_seconds")
+fn set_mtime_seconds(path: String, seconds: Int) -> Result(Nil, Nil)
+
+/// Create one draft directory whose source carries the given mtime.
+fn draft_with_mtime(drafts_dir: String, slug: String, seconds: Int) -> Nil {
+  let directory = drafts_dir <> "/" <> slug
+  let assert Ok(Nil) = simplifile.create_directory_all(directory)
+  let assert Ok(Nil) =
+    simplifile.write(
+      directory <> "/index.djot",
+      "---\ntitle: " <> slug <> "\n---\n",
+    )
+  let assert Ok(Nil) = set_mtime_seconds(directory <> "/index.djot", seconds)
+  Nil
+}
+
 pub fn draft_preview_defaults_to_the_latest_draft_test() {
+  // The newest source mtime wins. The fixtures' recency is pinned rather
+  // than raced against the wall clock, so the pick cannot depend on the
+  // second the test happens to run in or on the directory listing order.
   let drafts_dir = "./build/drafts-preview-latest"
   let _ = simplifile.delete(drafts_dir)
-  let assert Ok(Nil) = simplifile.create_directory_all(drafts_dir <> "/old")
-  let assert Ok(Nil) = simplifile.create_directory_all(drafts_dir <> "/new")
-  let assert Ok(Nil) =
-    simplifile.write(drafts_dir <> "/old/index.djot", "---\ntitle: old\n---\n")
-  let assert Ok(Nil) =
-    simplifile.write(drafts_dir <> "/new/index.djot", "---\ntitle: new\n---\n")
+  let assert Ok(Nil) = simplifile.create_directory_all(drafts_dir)
+  draft_with_mtime(drafts_dir, "old", 1_000_000_000)
+  draft_with_mtime(drafts_dir, "new", 1_000_000_100)
+
+  assert drafts.most_recent_draft(drafts_dir) == Ok("new")
+}
+
+pub fn draft_preview_latest_beats_the_alphabetically_first_slug_test() {
+  // Recency decides, not the tie-break: the alphabetically first slug is
+  // the older draft here, and the pick still follows the mtime.
+  let drafts_dir = "./build/drafts-preview-latest-order"
+  let _ = simplifile.delete(drafts_dir)
+  let assert Ok(Nil) = simplifile.create_directory_all(drafts_dir)
+  draft_with_mtime(drafts_dir, "aaa", 1_000_000_000)
+  draft_with_mtime(drafts_dir, "zzz", 1_000_000_100)
+
+  assert drafts.most_recent_draft(drafts_dir) == Ok("zzz")
+}
+
+pub fn draft_preview_breaks_mtime_ties_alphabetically_test() {
+  // Two drafts edited within the same second tie at the mtime granularity.
+  // The pick is the alphabetically first slug — deterministic on every
+  // filesystem, never the directory listing order that made CI flaky.
+  let drafts_dir = "./build/drafts-preview-latest-tie"
+  let _ = simplifile.delete(drafts_dir)
+  let assert Ok(Nil) = simplifile.create_directory_all(drafts_dir)
+  draft_with_mtime(drafts_dir, "old", 1_000_000_000)
+  draft_with_mtime(drafts_dir, "new", 1_000_000_000)
 
   assert drafts.most_recent_draft(drafts_dir) == Ok("new")
 }
