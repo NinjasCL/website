@@ -8,7 +8,11 @@ Gleam source for the [ninjas.cl](https://ninjas.cl/) site, built with
 
 ## Development
 
-Task shortcuts:
+First run `task setup`: it verifies the Gleam/Erlang toolchain and installs
+dependencies. Running `task` with no arguments runs `build`, and
+`task --list` always shows the live task inventory.
+
+The everyday tasks:
 
 ```sh
 task setup           # Verify Gleam/Erlang and install dependencies
@@ -18,9 +22,37 @@ task dev             # Start the dev server at http://127.0.0.1:3000
 task upload          # Optimize, build, and upload changed dist/ files over SFTP
 ```
 
-Running `task` with no arguments runs `build`. Short aliases are available:
-`task s` for `setup`, `task b` for `build`, `task o` for `images.optimize`, `task d`
-for `dev`, and `task u` for `upload`.
+Every task the Taskfile ships, grouped by workflow. Arguments always pass
+after `--` (for example `task draft -- "My title"`), and where a task takes
+a post or draft selector, omitting it defaults to the most recent one:
+
+```sh
+# Drafts and translations
+task draft -- "Title" [slug]  # Create a draft with a generated or explicit slug
+task translate [POST]         # Translate a post to en/ja/pt with OpenCode
+task draft.preview [slug]     # Preview one draft with live reload at http://127.0.0.1:4000
+task draft.publish [slug]     # Translate and promote a draft into blog/<slug>
+
+# Images
+task images.featured [POST] [--blog] [--force] [--search WORDS | --url URL]
+                              # Download a Commons image as a post's featured image
+task images.opengraph [POST]  # Render a post's 1200x630 OpenGraph derivative
+                              # (--post SLUG selects one; --all for every post)
+
+# Publishers
+task qiita [POST]             # Generate qiita.toml (latest Japanese post by default)
+task qiita.publish [POST]     # Publish a generated qiita.toml
+task akkoma [POST]            # Generate akkoma.toml (latest English post by default)
+task akkoma.publish [POST]    # Publish a generated akkoma.toml
+task akkoma.auth              # Report the token's time left, or issue a new one
+task akkoma.auth.refresh      # Renew the access token from the refresh token
+```
+
+Short aliases: `s` (setup), `b` (build), `o` (images.optimize), `d` (dev),
+`u` (upload), `n` (draft), `t` (translate), `dp` (draft.preview),
+`promote` (draft.publish), `f` (images.featured), `og` (images.opengraph),
+`q` (qiita), `qp` (qiita.publish), `ak` (akkoma), `akp` (akkoma.publish),
+`aa` (akkoma.auth), and `ar` (akkoma.auth.refresh).
 
 ## Uploading
 
@@ -59,10 +91,12 @@ EUnit tests live in `tools/ftp/`; run the tests with
 
 Post images are local to each post. `task images.optimize` downloads any remote image
 referenced by a post into `blog/<slug>/`, optimizes every supported raster
-image under `blog/`, and writes a `<stem>-1280x720.<ext>` center-cropped
-derivative for every `featured_image`. The original stays for inline figures;
-frontmatter points at the derivative. SVG covers get a raster PNG derivative.
-Nothing under `static/` is changed.
+image under `blog/`, and writes two derivatives for every `featured_image`:
+the `<stem>-1280x720.<ext>` center-cropped cover and the fixed-name
+`opengraph-1200x630.<ext>` social card the post page's OpenGraph fields
+carry. The original stays for inline figures; frontmatter points at the
+cover. SVG covers get a raster PNG derivative. Nothing under `static/` is
+changed.
 
 The tool lives in `tools/optimize/` and needs Python 3.14+ and `uv`. Its nested
 Taskfile installs pinned dependencies and exposes `test`, `check`, and
@@ -99,10 +133,11 @@ builds with `http://127.0.0.1:3000/` so generated links stay local.
 
 ## Content
 
-Posts live under `blog/<slug>/index.md` with blogatto frontmatter
-(`title`, `date`, and `description` are required; `slug`, `featured_image`,
-and other keys are optional). Static assets live in `static/` and are copied
-into the generated `dist/` output.
+Posts live under `blog/<slug>/index.djot` with blogatto frontmatter
+(`title`, `slug`, `date`, and `description` are required; `featured_image`,
+`tags`, and other keys are optional). Language variants are
+`index-{lang}.djot` files beside the default. Static assets live in
+`static/` and are copied into the generated `dist/` output.
 
 ## 🤩 Credits
 
