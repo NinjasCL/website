@@ -4,7 +4,8 @@
 //// destination has to be named in the tag, which is what authorizes the
 //// publishing commands to generate its config file. Each destination also
 //// fixes the language and body format of that config: Qiita is always
-//// Japanese Markdown, while dev.to and Medium are English Markdown.
+//// Japanese Markdown, Akkoma is always an English Markdown announcement,
+//// while dev.to and Medium are English Markdown.
 
 import gleam/list
 import gleam/option.{type Option}
@@ -32,6 +33,17 @@ pub const qiita = Publisher(
   source_file: "index-ja.djot",
 )
 
+/// The owner's ActivityPub account on an Akkoma instance. Its config is an
+/// announcement status rather than the post body, because the instance caps
+/// statuses far below a post's length.
+pub const akkoma = Publisher(
+  name: "akkoma",
+  language: "en",
+  format: "markdown",
+  config_file: "akkoma.toml",
+  source_file: "index-en.djot",
+)
+
 pub const dev_to = Publisher(
   name: "dev.to",
   language: "en",
@@ -49,10 +61,10 @@ pub const medium = Publisher(
 )
 
 /// Destinations that need a separate config file.
-pub const external = [qiita, dev_to, medium]
+pub const external = [qiita, akkoma, dev_to, medium]
 
 /// Every value the tag accepts, including the site itself.
-pub const known = [self, "qiita", "dev.to", "medium"]
+pub const known = [self, "qiita", "akkoma", "dev.to", "medium"]
 
 /// Look up a destination by its tag value, ignoring case and surrounding
 /// whitespace. `ninjas.cl` has no config file and so is not a publisher here.

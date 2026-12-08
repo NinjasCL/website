@@ -34,6 +34,7 @@ pub fn publisher_tag_is_read_only_inside_frontmatter_test() {
 pub fn unknown_publishers_are_reported_test() {
   assert publishers.unknown(publishers.declared(with_tag)) == []
   assert publishers.unknown(["ninjas.cl", "qiita", "twitter"]) == ["twitter"]
+  assert publishers.unknown(["ninjas.cl", "akkoma"]) == []
 }
 
 pub fn external_publishers_fix_language_and_format_test() {
@@ -42,6 +43,12 @@ pub fn external_publishers_fix_language_and_format_test() {
   assert qiita.format == "markdown"
   assert qiita.config_file == "qiita.toml"
   assert qiita.source_file == "index-ja.djot"
+
+  let assert option.Some(akkoma) = publishers.for_name(" Akkoma ")
+  assert akkoma.language == "en"
+  assert akkoma.format == "markdown"
+  assert akkoma.config_file == "akkoma.toml"
+  assert akkoma.source_file == "index-en.djot"
 
   list.each([publishers.dev_to, publishers.medium], fn(publisher) {
     assert publisher.language == "en"

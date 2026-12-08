@@ -1,0 +1,32 @@
+---
+title: Spinners for LLMs
+slug: spinners-para-llms
+publisher: ninjas.cl, akkoma
+date: 2026-12-07 10:55:47 +00:00
+description: Messages to have fun and learn while an LLM performs its tasks.
+featured_image: /blog/spinners-para-llms/cover-1280x720.jpg
+tags: general, llms, cc0, mensajes, claude, spinner, verbs
+featured_image_meta: '{"title":"Carmen Sandiego Floppy.jpg","url":"https://commons.wikimedia.org/wiki/File:Carmen_Sandiego_Floppy.jpg","author":"Jason Scott","license":"CC BY 2.0","license_url":"https://creativecommons.org/licenses/by/2.0"}'
+---
+
+![Carmen Sandiego Floppy](/blog/spinners-para-llms/featured-1280x1152.jpg){.post-figure}
+
+{.post-figure-caption}
+> *"Carmen Sandiego Floppy.jpg" — Jason Scott, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0) — [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Carmen_Sandiego_Floppy.jpg)*
+
+When using Claude or other LLMs,
+they show strange messages like "Cogitating", "Kneading" and [other strange ones](https://gist.github.com/mandarBadve/59cdd9a1e61ac919c89e2a0af63e1fdd)
+I saw that this space needed a more playful and educational use.
+So I extracted some messages from classic games like Carmen Sandiego, SimCity, Mario Paint and Super Tennis
+to simulate someone playing these games and show a message similar to:
+
+> Traveling from Santiago to Cairo, Egypt (+16 hours)
+
+I also added messages about Chilean birds; this will let you learn
+facts about native birds while working.
+
+> A Red-legged Cormorant (Phalacrocorax gaimardi) was spotted between Arica and Aysén!
+
+```github
+NinjasCL/spinners | Frases para LLMs - Spinner Verbs
+```

@@ -39,6 +39,17 @@ implemented:
   generates one `qiita.toml` for the most recent Japanese post; a positional
   selector chooses one post and `--all` opts into the whole catalog. `--publish`
   sends an already-generated file using `QIITA_TOKEN` read from `.env`.
+- `src/akkoma.gleam` — Akkoma publisher command. It composes an English
+  announcement — bold title, description, `Read more:` link to the post's
+  English page, one hashtag per line — from the most recent English post's
+  frontmatter into an `akkoma.toml` beside its sources, capped at the
+  instance character limit (default 5000, Akkoma's own; `--limit N` for a
+  tighter instance), truncated over the limit by default or refused with
+  `--strict`. A positional selector chooses one post and `--all` opts into
+  the whole catalog. `--publish` sends an already-generated file through the
+  instance's Mastodon-compatible API using `AKKOMA_TOKEN` read from `.env`,
+  creating the status first and editing it from the stored
+  `akkoma_status_id` afterwards.
 - `src/tools/featured.gleam` — featured-image command. It downloads a
   Wikimedia Commons image — a random picture of the day by default, a file
   search with `--search WORDS`, or one exact image with `--url URL` — into a
@@ -64,6 +75,8 @@ implemented:
   `draft.publish` script.
 - `src/qiita_ffi.erl` — Erlang shim exposing plain CLI arguments and environment
   variables to the Qiita command.
+- `src/akkoma_ffi.erl` — Erlang shim exposing plain CLI arguments and environment
+  variables to the Akkoma command.
 - `tools/ftp/ftp-sync` — executable Erlang escript that plans uploads with MD5
   hashes from `website-manifest.json`; `ftp_sync.erl` holds the shared logic.
 - `tools/ftp/ftp-upload` — executable Erlang escript that uploads only changed
@@ -115,11 +128,14 @@ src/ninjas/extra_pages.gleam Root-level 404.html writer (outside blogatto routes
 src/ninjas/publishers.gleam  `publisher` frontmatter tag and destination rules
 src/qiita.gleam              Qiita publisher: generate/publish Japanese variants
 src/qiita_ffi.erl            Erlang shim for CLI arguments and environment variables
+src/akkoma.gleam             Akkoma publisher: generate/publish English announcements
+src/akkoma_ffi.erl           Erlang shim for CLI arguments and environment variables
 src/tools/featured.gleam     Featured-image command: a Commons image as a post's cover
 src/featured_ffi.erl         Erlang shim for shell commands and stdin reads
 test/ninjas_test.gleam       gleeunit entrypoint; test functions end with `_test`
 test/publishers_test.gleam   Publisher tag parsing and destination rules
 test/qiita_test.gleam        Qiita conversion, selection, and request tests
+test/akkoma_test.gleam       Akkoma announcement, selection, and request tests
 drafts/                      Unpublished djot drafts: one directory per post; never read by publishers
 blog/                        Djot post sources: one directory per published post
 static/                      Static assets copied into dist/ (icons, patterns, banners, cursors, style.css)
@@ -160,6 +176,14 @@ gleam run -m qiita                     # Generate qiita.toml for the latest Japa
 gleam run -m qiita <slug>              # Generate qiita.toml for one post
 gleam run -m qiita -- --all            # Generate qiita.toml for every Japanese post
 gleam run -m qiita -- --publish        # Publish the generated file(s) with QIITA_TOKEN
+gleam run -m akkoma                    # Generate akkoma.toml for the latest English post
+gleam run -m akkoma <slug>             # Generate akkoma.toml for one post
+gleam run -m akkoma -- --all           # Generate akkoma.toml for every English post
+gleam run -m akkoma -- --publish       # Publish the generated file(s) with AKKOMA_TOKEN
+gleam run -m akkoma <slug> --limit 750 # Generate capped at the instance's character limit
+gleam run -m akkoma <slug> --strict    # Generate refusing over-limit announcements
+gleam run -m akkoma -- --auth          # Report the token's remaining time, or issue a new one
+gleam run -m akkoma -- --auth-refresh  # Renew the access token with the stored refresh token
 gleam run -m ninjas/local   # Start the live-reload dev server at http://127.0.0.1:3000
 gleam run -m drafts -- "Title" [slug]  # Create a draft with a generated or explicit slug
 gleam run -m preview -- [slug]         # Build one draft into ./.preview (defaults to the latest draft)
@@ -176,7 +200,12 @@ task build                   # Clean dist/ and build the production site
 task optimize                # Localize, optimize, and normalize blog images
 task qiita [POST]            # Generate qiita.toml for a post (latest by default)
 task qiita.publish [POST]    # Publish a generated qiita.toml (latest by default)
+task akkoma [POST]           # Generate akkoma.toml for a post (latest by default, capped at the instance's 750-character limit)
+task akkoma.publish [POST]   # Publish a generated akkoma.toml (latest by default)
+task akkoma.auth              # Report the access token's time left, or issue a new one
+task akkoma.auth.refresh      # Renew the access token from the stored refresh token
 task translate [POST]        # Translate the latest post, or one post, to en/ja/pt with OpenCode
+                             # (TRANSLATE_MODEL selects the model; default opencode/big-pickle)
 task draft -- "Title" [slug] # Create a draft from a title and optional explicit slug
 task draft.preview -- [slug] # Preview one draft with live reload at http://127.0.0.1:4000 (defaults to the latest draft)
 task draft.publish -- [slug] # Translate and promote the latest draft (or one draft) into blog/<slug>
@@ -187,7 +216,9 @@ task upload                  # Optimize, build, and upload changed dist/ files o
 ```
 
 Aliases: `task s` (setup), `task b` (build), `task o` (optimize), `task q` (qiita),
-`task qp` (qiita.publish), `task n` (draft), `task dp` (draft.preview),
+`task qp` (qiita.publish), `task ak` (akkoma), `task akp` (akkoma.publish),
+`task aa` (akkoma.auth), `task ar` (akkoma.auth.refresh),
+`task n` (draft), `task dp` (draft.preview),
 `task promote` (draft.publish), `task t` (translate), `task f` (images.featured),
 `task d` (dev), `task u` (upload).
 
@@ -330,11 +361,12 @@ Aliases: `task s` (setup), `task b` (build), `task o` (optimize), `task q` (qiit
 - The footer's copyright year is always the build's current year; the home
   page lists default-language posts only.
 - `publisher` is an optional frontmatter tag: a comma-separated list such as
-  `publisher: ninjas.cl, qiita, dev.to, medium`. An absent or empty tag means
-  `ninjas.cl` only, so untagged posts stay site-only. Values are trimmed,
-  lowercased, and deduplicated by `src/ninjas/publishers.gleam`, which also
-  fixes each external destination's language, format, config filename, and
-  source variant (Qiita: Japanese Markdown from `index-ja.djot`; dev.to and
+  `publisher: ninjas.cl, qiita, akkoma, dev.to, medium`. An absent or empty
+  tag means `ninjas.cl` only, so untagged posts stay site-only. Values are
+  trimmed, lowercased, and deduplicated by `src/ninjas/publishers.gleam`,
+  which also fixes each external destination's language, format, config
+  filename, and source variant (Qiita: Japanese Markdown from `index-ja.djot`;
+  Akkoma: an English Markdown announcement from `index-en.djot`; dev.to and
   Medium: English Markdown from `index-en.djot`). Repeat the tag on every
   language variant of a post, as with `slug`.
 
@@ -363,6 +395,74 @@ Aliases: `task s` (setup), `task b` (build), `task o` (optimize), `task q` (qiit
   scans and the latest-post default skip untagged posts; an explicit selector
   for an undeclared post fails with `PublisherNotDeclared`. Publication obeys
   the same tag, so removing it prevents a stale `qiita.toml` from being sent.
+
+### Akkoma publisher
+
+- Announces new posts on the owner's account, `clsource@genserver.social`.
+  Akkoma has no client-to-server ActivityPub endpoint: `src/akkoma.gleam`
+  posts through the instance's Mastodon-compatible API, and the server wraps
+  the request into a federated ActivityPub note. The status is an
+  announcement, never the article — composed from the English source's
+  frontmatter: the title in Markdown strong text, the `description`,
+  `Read more:` linking the post's English page
+  (`https://ninjas.cl/blog/en/<slug>/`), and one hashtag per line derived
+  from `tags`. Hashtags keep only lowercase ASCII letters, digits, and
+  underscores (`objective-c` becomes `#objectivec`), are deduplicated after
+  sanitization, and a tag that sanitizes to nothing is skipped. Generation
+  caps the announcement at the instance character limit: the default is 5000,
+  Akkoma's own upstream default from the vendored `examples/akkoma`
+  reference, and `--limit N` encodes a tighter instance's cap —
+  genserver.social advertises 750 via its `max_toot_chars`, so the
+  `task akkoma` task passes `--limit 750` by default (override the task's
+  `AKKOMA_LIMIT` variable for another cap; the bare `gleam run` form keeps
+  Akkoma's 5000 default). An over-limit
+  announcement is truncated by default, cut to exactly the limit with an
+  ellipsis marking the cut; `--strict` refuses instead, failing with an
+  error that names the post, the composed length, and the limit.
+- Generation and publication are separate, as with Qiita. The default command
+  and `--generate` only write local `akkoma.toml` files; they never contact
+  the instance. `--dry-run` is not a supported option.
+- A positional post selector (slug, post path, or English source path)
+  exports one post. With no selector the command uses the most recently
+  updated English variant. `--all` is the explicit opt-in for the whole
+  catalog; it cannot be combined with a selector.
+- `task akkoma [POST]` generates a post's `akkoma.toml`, defaulting to the
+  latest English post; `task akkoma.publish [POST]` publishes that generated
+  file. Both tasks accept one positional post selector after `--` (for
+  example, `task ak -- mi-entrada`). The publish task does not regenerate
+  first, so a stored `akkoma_status_id` is preserved.
+- Generated files carry the request fields (`status`, `language` of `en`,
+  `visibility` of `public`, `content_type` of `text/markdown`, `instance`),
+  source-tracking fields, and an empty `akkoma_status_id`. Publication
+  `POST`s to `/api/v1/statuses` to create the status, stores the returned
+  `id` as `akkoma_status_id`, and `PUT`s to `/api/v1/statuses/:id` for later
+  publications. Akkoma's update schema takes no `language` or `visibility`,
+  so both are fixed at creation. The instance URL comes from the file itself.
+- `--publish` requires `AKKOMA_TOKEN` in the repository-root `.env` file; an
+  exported environment variable is used only as a fallback. The two auth
+  modes manage the token end to end: `task akkoma.auth` (alias `aa`) reports
+  the stored token's remaining time from the recorded `AKKOMA_EXPIRES_AT`
+  date and issues a new one through the OAuth password grant whenever no
+  usable token is stored; `task akkoma.auth.refresh` (alias `ar`) renews it
+  through the refresh grant with the stored `AKKOMA_REFRESH_TOKEN`, issuing
+  a new one through the password grant when no refresh token is stored.
+  Both write `AKKOMA_TOKEN`, the rotated refresh token, and the computed
+  expiry — the response's `created_at` plus `expires_in`, as a full UTC
+  date — back into `.env`, and only after a successful grant, so a rejected
+  request never leaves a half-updated file. The target instance comes from
+  `.env`'s `AKKOMA_URL` (default genserver.social): generation records the
+  instance in force into every `akkoma.toml`, the auth modes address their
+  grants to it, and publication follows the instance recorded in the file it
+  sends — so a stored export keeps pointing at the instance it was generated
+  for until regenerated. `env.txt` documents the same grants as manual curl
+  fallbacks beside the placeholder values; the config files never carry
+  secrets, and the git-ignored `.env` holds the account credentials only for
+  these tasks.
+- Only posts whose `publisher` frontmatter names `akkoma` are eligible.
+  Catalog scans and the latest-post default skip untagged posts; an explicit
+  selector for an undeclared post fails with `PublisherNotDeclared`.
+  Publication obeys the same tag, so removing it prevents a stale
+  `akkoma.toml` from being sent.
 
 ## OpenSpec 2.0
 

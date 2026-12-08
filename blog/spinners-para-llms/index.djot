@@ -1,0 +1,32 @@
+---
+title: Spinners para LLMs
+slug: spinners-para-llms
+publisher: ninjas.cl, akkoma
+date: 2026-12-07 10:55:47 +00:00
+description: Mensajes para divertirse y aprender mientras un LLM realiza las tareas.
+featured_image: /blog/spinners-para-llms/cover-1280x720.jpg
+tags: general, llms, cc0, mensajes, claude, spinner, verbs
+featured_image_meta: '{"title":"Carmen Sandiego Floppy.jpg","url":"https://commons.wikimedia.org/wiki/File:Carmen_Sandiego_Floppy.jpg","author":"Jason Scott","license":"CC BY 2.0","license_url":"https://creativecommons.org/licenses/by/2.0"}'
+---
+
+![Carmen Sandiego Floppy](/blog/spinners-para-llms/featured-1280x1152.jpg){.post-figure}
+
+{.post-figure-caption}
+> *"Carmen Sandiego Floppy.jpg" — Jason Scott, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0) — [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Carmen_Sandiego_Floppy.jpg)*
+
+Al usar Claude u otros LLMs,
+Muestran mensajes raros como "Cogitating", "Kneading" y [otros raros](https://gist.github.com/mandarBadve/59cdd9a1e61ac919c89e2a0af63e1fdd)
+Vi como era necesario hacer un uso más lúdico y didáctico de este espacio.
+Por lo que extraje algunos mensajes de juegos clásicos como Carmen Sandiego, SimCity, Mario Paint y Super Tennis
+para simular alguien que juega estos juegos y se muestre un mensaje similar a:
+
+> Viajando desde Santiago a El Cairo, Egipto (+16 horas)
+
+Además agregué mensajes relativos a Aves de Chile, esto permitirá conocer
+datos de aves nativas mientras se realiza un trabajo.
+
+> ¡Se divisó Cormorán Lile (Phalacrocorax gaimardi) entre Arica y Aysén!.
+
+```github
+NinjasCL/spinners | Frases para LLMs - Spinner Verbs
+```

@@ -49,9 +49,35 @@ tasks:
     cmds:
       - gleam run -m qiita -- --publish {{.CLI_ARGS}}
 
+  akkoma:
+    aliases: [ak]
+    desc: Generate akkoma.toml for a post (latest by default, capped at the instance's 750-character limit)
+    vars:
+      AKKOMA_LIMIT: "750"
+    cmds:
+      - gleam run -m akkoma -- --limit {{.AKKOMA_LIMIT}} {{.CLI_ARGS}}
+
+  akkoma.publish:
+    aliases: [akp]
+    desc: Publish a generated akkoma.toml (defaults to the latest English post)
+    cmds:
+      - gleam run -m akkoma -- --publish {{.CLI_ARGS}}
+
+  akkoma.auth:
+    aliases: [aa]
+    desc: Report the access token's remaining time, or issue a new one with the stored credentials when none is usable
+    cmds:
+      - gleam run -m akkoma -- --auth
+
+  akkoma.auth.refresh:
+    aliases: [ar]
+    desc: Renew the access token with the stored refresh token, or issue a new one when no refresh token is stored
+    cmds:
+      - gleam run -m akkoma -- --auth-refresh
+
   translate:
     aliases: [t]
-    desc: Translate the latest post (or one post) to en/ja/pt with OpenCode
+    desc: Translate the latest post (or one post) to en/ja/pt with OpenCode (TRANSLATE_MODEL overrides the model; default opencode/big-pickle)
     silent: true
     preconditions:
       - sh: command -v opencode
@@ -97,9 +123,15 @@ tasks:
         fi
 
         dir=$(dirname "$source")
-        echo "translate: translating $source"
+        model=${TRANSLATE_MODEL-opencode/big-pickle}
+        echo "translate: translating $source with $model"
 
-        opencode run --auto --title "Translate $source" --file AGENTS.md --file "$source" \
+        set --
+        if [ -n "$model" ]; then
+          set -- --model "$model"
+        fi
+
+        opencode run --auto "$@" --title "Translate $source" --file AGENTS.md --file "$source" \
           "Translate the blog post at $source from Spanish into English, Japanese, and Brazilian Portuguese.
 
         Write exactly these files in the same directory:
