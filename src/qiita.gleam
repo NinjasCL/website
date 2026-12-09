@@ -19,11 +19,9 @@ import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option}
-import gleam/order
 import gleam/result
 import gleam/string
-import gleam/time/calendar
-import gleam/time/timestamp
+import ninjas/publisher_support as support
 import ninjas/publishers
 import simplifile
 import site
@@ -122,24 +120,13 @@ type Candidate {
   )
 }
 
-/// Internal record for a matched emphasis or strong delimiter pair.
-type DelimiterMatch {
-  DelimiterMatch(
-    position: Int,
-    delimiter: String,
-    before: String,
-    inner: String,
-    after: String,
-  )
-}
-
 /// Gleam strings are binaries, while Erlang's argument list and `os:getenv/1`
 /// return charlists. The shim converts them at the boundary so this module
 /// stays in Gleam.
-@external(erlang, "qiita_ffi", "arguments")
+@external(erlang, "publisher_ffi", "arguments")
 fn command_line_arguments() -> List(String)
 
-@external(erlang, "qiita_ffi", "environment")
+@external(erlang, "publisher_ffi", "environment")
 fn environment(name: String) -> String
 
 pub fn main() -> Nil {
@@ -338,7 +325,11 @@ pub fn generate(
     }
     Latest -> {
       use candidates <- result.try(load_candidates(blog_directory))
-      case most_recent(candidates) {
+      case
+        support.most_recent(candidates, fn(candidate) {
+          candidate.metadata.last_updated_at
+        })
+      {
         Ok(candidate) -> generate_candidate(candidate, 0)
         Error(Nil) -> Error(NoJapanesePosts(blog_directory))
       }
@@ -503,55 +494,16 @@ pub fn token_from_sources(
   dotenv: String,
   environment_token: String,
 ) -> Result(String, Error) {
-  let file_token = case dotenv_value(dotenv, "QIITA_TOKEN") {
-    option.Some(value) -> {
-      let token = string.trim(value)
-      case token == "" {
-        True -> option.None
-        False -> option.Some(token)
-      }
-    }
-    option.None -> option.None
-  }
-  case file_token {
+  case support.token_from_sources(dotenv, environment_token, "QIITA_TOKEN") {
     option.Some(token) -> Ok(token)
-    option.None ->
-      case string.trim(environment_token) == "" {
-        True -> Error(MissingToken)
-        False -> Ok(string.trim(environment_token))
-      }
+    option.None -> Error(MissingToken)
   }
 }
 
-/// Parse one `KEY=value` entry from dotenv content. Comments, `export`
-/// prefixes, and matching single or double quotes are supported.
+/// Parse one `KEY=value` entry from dotenv content. Commands share the
+/// implementation through the publisher-support module.
 pub fn dotenv_value(content: String, key: String) -> Option(String) {
-  case
-    list.find_map(string.split(content, "\n"), fn(line) {
-      let trimmed = string.trim(line)
-      case trimmed == "" || string.starts_with(trimmed, "#") {
-        True -> Error(Nil)
-        False -> {
-          let entry = case string.starts_with(trimmed, "export ") {
-            True -> string.drop_start(trimmed, 7)
-            False -> trimmed
-          }
-          case string.split_once(entry, "=") {
-            Ok(#(name, value)) -> {
-              case string.trim(name) == key {
-                True -> Ok(strip_quotes(string.trim(value)))
-                False -> Error(Nil)
-              }
-            }
-            Error(Nil) -> Error(Nil)
-          }
-        }
-      }
-    })
-  {
-    Ok(value) -> option.Some(value)
-    Error(Nil) -> option.None
-  }
+  support.dotenv_value(content, key)
 }
 
 fn selected_directories(
@@ -567,7 +519,9 @@ fn selected_directories(
     Latest -> {
       use candidates <- result.try(load_candidates(blog_directory))
       use candidate <- result.try(
-        most_recent(candidates)
+        support.most_recent(candidates, fn(candidate) {
+          candidate.metadata.last_updated_at
+        })
         |> result.map_error(fn(_) { NoJapanesePosts(blog_directory) }),
       )
       Ok([candidate.directory])
@@ -623,37 +577,52 @@ fn parse_publisher_file(file: PublisherFile) -> Result(PublisherItem, Error) {
 pub fn parse_publisher_toml(content: String) -> Result(PublisherItem, String) {
   use document <- result.try(
     tom.parse(content)
-    |> result.map_error(describe_toml_parse_error),
+    |> result.map_error(support.describe_toml_parse_error),
   )
-  use title <- result.try(required_toml_string(document, "title", "title"))
-  use body <- result.try(required_toml_string(document, "body", "body"))
+  use title <- result.try(support.required_toml_string(
+    document,
+    "title",
+    "title",
+  ))
+  use body <- result.try(support.required_toml_string(document, "body", "body"))
   use tag_values <- result.try(
     tom.get_array(document, ["tags"])
-    |> result.map_error(describe_toml_get_error),
+    |> result.map_error(support.describe_toml_get_error),
   )
   use tags <- result.try(list.try_map(tag_values, parse_toml_tag))
-  use private <- result.try(optional_toml_bool(document, "private", False))
-  use tweet <- result.try(optional_toml_bool(document, "tweet", False))
-  use coediting <- result.try(optional_toml_bool(document, "coediting", False))
-  use slide <- result.try(optional_toml_bool(document, "slide", False))
-  use group_url_name <- result.try(optional_toml_string(
+  use private <- result.try(support.optional_toml_bool(
+    document,
+    "private",
+    False,
+  ))
+  use tweet <- result.try(support.optional_toml_bool(document, "tweet", False))
+  use coediting <- result.try(support.optional_toml_bool(
+    document,
+    "coediting",
+    False,
+  ))
+  use slide <- result.try(support.optional_toml_bool(document, "slide", False))
+  use group_url_name <- result.try(support.optional_toml_string(
     document,
     "group_url_name",
   ))
-  use organization_url_name <- result.try(optional_toml_string(
+  use organization_url_name <- result.try(support.optional_toml_string(
     document,
     "organization_url_name",
   ))
-  use posting_campaign_uuid <- result.try(optional_toml_string(
+  use posting_campaign_uuid <- result.try(support.optional_toml_string(
     document,
     "posting_campaign_uuid",
   ))
-  use agreed_posting_campaign_term <- result.try(optional_toml_bool(
+  use agreed_posting_campaign_term <- result.try(support.optional_toml_bool(
     document,
     "agreed_posting_campaign_term",
     False,
   ))
-  use item_id <- result.try(optional_toml_string(document, "qiita_item_id"))
+  use item_id <- result.try(support.optional_toml_string(
+    document,
+    "qiita_item_id",
+  ))
 
   Ok(PublisherItem(
     title: title,
@@ -671,52 +640,19 @@ pub fn parse_publisher_toml(content: String) -> Result(PublisherItem, String) {
   ))
 }
 
-fn required_toml_string(
-  document: Dict(String, tom.Toml),
-  key: String,
-  label: String,
-) -> Result(String, String) {
-  case tom.get_string(document, [key]) {
-    Ok(value) -> Ok(value)
-    Error(error) -> Error(label <> ": " <> describe_toml_get_error(error))
-  }
-}
-
-fn optional_toml_string(
-  document: Dict(String, tom.Toml),
-  key: String,
-) -> Result(Option(String), String) {
-  case tom.get_string(document, [key]) {
-    Ok(value) ->
-      Ok(case value == "" {
-        True -> option.None
-        False -> option.Some(value)
-      })
-    Error(tom.NotFound(_)) -> Ok(option.None)
-    Error(error) -> Error(key <> ": " <> describe_toml_get_error(error))
-  }
-}
-
-fn optional_toml_bool(
-  document: Dict(String, tom.Toml),
-  key: String,
-  default: Bool,
-) -> Result(Bool, String) {
-  case tom.get_bool(document, [key]) {
-    Ok(value) -> Ok(value)
-    Error(tom.NotFound(_)) -> Ok(default)
-    Error(error) -> Error(key <> ": " <> describe_toml_get_error(error))
-  }
-}
-
 fn parse_toml_tag(value: tom.Toml) -> Result(PublisherTag, String) {
   case value {
     tom.Table(fields) | tom.InlineTable(fields) -> {
-      use name <- result.try(required_toml_string(fields, "name", "tag name"))
+      use name <- result.try(support.required_toml_string(
+        fields,
+        "name",
+        "tag name",
+      ))
       use versions <- result.try(optional_toml_strings(fields, "versions"))
       Ok(PublisherTag(name: name, versions: versions))
     }
-    other -> Error("tag must be a table, got " <> describe_toml_value(other))
+    other ->
+      Error("tag must be a table, got " <> support.describe_toml_value(other))
   }
 }
 
@@ -731,46 +667,14 @@ fn optional_toml_strings(
           tom.String(item) -> Ok(item)
           other ->
             Error(
-              key <> " must contain strings, got " <> describe_toml_value(other),
+              key
+              <> " must contain strings, got "
+              <> support.describe_toml_value(other),
             )
         }
       })
     Error(tom.NotFound(_)) -> Ok([])
-    Error(error) -> Error(key <> ": " <> describe_toml_get_error(error))
-  }
-}
-
-fn describe_toml_parse_error(error: tom.ParseError) -> String {
-  case error {
-    tom.Unexpected(got, expected) ->
-      "unexpected " <> got <> "; expected " <> expected
-    tom.KeyAlreadyInUse(key) -> "duplicate key " <> string.join(key, ".")
-  }
-}
-
-fn describe_toml_get_error(error: tom.GetError) -> String {
-  case error {
-    tom.NotFound(key) -> "missing " <> string.join(key, ".")
-    tom.WrongType(key, expected, got) ->
-      string.join(key, ".") <> " should be " <> expected <> " but was " <> got
-  }
-}
-
-fn describe_toml_value(value: tom.Toml) -> String {
-  case value {
-    tom.Int(_) -> "an integer"
-    tom.Float(_) -> "a float"
-    tom.Infinity(_) -> "an infinity"
-    tom.Nan(_) -> "a NaN"
-    tom.Bool(_) -> "a boolean"
-    tom.String(_) -> "a string"
-    tom.Date(_) -> "a date"
-    tom.Time(_) -> "a time"
-    tom.DateTime(..) -> "a date-time"
-    tom.Array(_) -> "an array"
-    tom.ArrayOfTables(_) -> "an array of tables"
-    tom.Table(_) -> "a table"
-    tom.InlineTable(_) -> "an inline table"
+    Error(error) -> Error(key <> ": " <> support.describe_toml_get_error(error))
   }
 }
 
@@ -905,7 +809,8 @@ pub fn apply_item_id(
 ) -> String {
   case existing {
     option.Some(_) -> content
-    option.None -> set_toml_string_field(content, "qiita_item_id", item_id)
+    option.None ->
+      support.set_toml_string_field(content, "qiita_item_id", item_id)
   }
 }
 
@@ -918,49 +823,6 @@ fn remember_item_id(
   case updated == file.content {
     True -> Ok(Nil)
     False -> write_qiita_file(file.directory, updated)
-  }
-}
-
-fn set_toml_string_field(
-  content: String,
-  key: String,
-  value: String,
-) -> String {
-  let prefix = key <> " = "
-  let lines = string.split(content, "\n")
-  let found = list.any(lines, fn(line) { string.starts_with(line, prefix) })
-  let updated =
-    list.map(lines, fn(line) {
-      case string.starts_with(line, prefix) {
-        True -> prefix <> toml_string(value)
-        False -> line
-      }
-    })
-  case found {
-    True -> string.join(updated, "\n")
-    False -> content <> key <> " = " <> toml_string(value) <> "\n"
-  }
-}
-
-/// Dates are normalized to the same UTC RFC 3339 shape, so lexical order is
-/// chronological order.
-fn most_recent(candidates: List(Candidate)) -> Result(Candidate, Nil) {
-  case candidates {
-    [] -> Error(Nil)
-    [first, ..rest] ->
-      Ok(
-        list.fold(rest, first, fn(current, candidate) {
-          case
-            string.compare(
-              candidate.metadata.last_updated_at,
-              current.metadata.last_updated_at,
-            )
-          {
-            order.Gt -> candidate
-            order.Eq | order.Lt -> current
-          }
-        }),
-      )
   }
 }
 
@@ -982,9 +844,9 @@ fn toml_for(candidate: Candidate) -> String {
 
 fn toml_for_metadata(metadata: Metadata, source: String) -> String {
   let markdown =
-    body(source)
-    |> djot_to_markdown
-    |> absolutize_local_paths
+    support.body(source)
+    |> support.djot_to_markdown
+    |> support.absolutize_local_paths
   render_toml(metadata, markdown)
 }
 
@@ -995,27 +857,27 @@ pub fn render_toml(metadata: Metadata, markdown: String) -> String {
   let rendered_tags =
     metadata.tags
     |> list.map(fn(tag) {
-      "{ name = " <> toml_string(tag) <> ", versions = [] }"
+      "{ name = " <> support.toml_string(tag) <> ", versions = [] }"
     })
     |> string.join(", ")
   let source_url = site.production_url <> "blog/ja/" <> metadata.slug <> "/"
 
   "# Generated by `gleam run -m qiita`; edit the djot source instead.\n"
   <> "title = "
-  <> toml_string(metadata.title)
+  <> support.toml_string(metadata.title)
   <> "\n"
   <> "body = \"\"\"\n"
-  <> toml_multiline_string(markdown)
+  <> support.toml_multiline_string(markdown)
   <> "\"\"\"\n"
   <> "language = \"ja\"\n"
   <> "last_updated_at = "
-  <> toml_string(metadata.last_updated_at)
+  <> support.toml_string(metadata.last_updated_at)
   <> "\n"
   <> "slug = "
-  <> toml_string(metadata.slug)
+  <> support.toml_string(metadata.slug)
   <> "\n"
   <> "source_url = "
-  <> toml_string(source_url)
+  <> support.toml_string(source_url)
   <> "\n"
   <> "private = true\n"
   <> "tweet = false\n"
@@ -1035,21 +897,31 @@ pub fn render_toml(metadata: Metadata, markdown: String) -> String {
 /// same flat `key: value` form blogatto reads, so no YAML dependency is
 /// needed here.
 pub fn parse_metadata(path: String, source: String) -> Result(Metadata, Error) {
-  use parts <- result.try(
-    split_source(source)
-    |> result.replace_error(MissingFrontmatter(path)),
+  use fields <- result.try(
+    support.frontmatter_fields(source)
+    |> result.map_error(metadata_error(path)),
   )
-  let #(raw_frontmatter, _) = parts
-  use fields <- result.try(parse_frontmatter(path, raw_frontmatter))
-  use title <- result.try(required_field(fields, "title", path))
-  use slug <- result.try(required_field(fields, "slug", path))
-  use raw_date <- result.try(required_field(fields, "date", path))
+  use title <- result.try(
+    fields
+    |> support.require_field("title")
+    |> result.map_error(metadata_error(path)),
+  )
+  use slug <- result.try(
+    fields
+    |> support.require_field("slug")
+    |> result.map_error(metadata_error(path)),
+  )
+  use raw_date <- result.try(
+    fields
+    |> support.require_field("date")
+    |> result.map_error(metadata_error(path)),
+  )
   use last_updated_at <- result.try(
-    normalize_date(raw_date)
+    support.normalize_date(raw_date)
     |> result.replace_error(InvalidDate(path, raw_date)),
   )
   let tags = case dict.get(fields, "tags") {
-    Ok(raw) -> non_empty_tags(raw)
+    Ok(raw) -> support.non_empty_tags(raw)
     Error(Nil) -> ["ninjas.cl"]
   }
 
@@ -1061,419 +933,18 @@ pub fn parse_metadata(path: String, source: String) -> Result(Metadata, Error) {
   ))
 }
 
-fn parse_frontmatter(
-  path: String,
-  raw: String,
-) -> Result(Dict(String, String), Error) {
-  let lines =
-    raw
-    |> string.split("\n")
-    |> list.map(string.trim)
-    |> list.filter(fn(line) { line != "" && !string.starts_with(line, "#") })
-  list.try_fold(lines, dict.new(), fn(fields, line) {
-    case parse_line(line) {
-      Ok(#(key, value)) -> Ok(dict.insert(fields, key, value))
-      Error(Nil) -> Error(MissingField(path, line))
+fn metadata_error(path: String) -> fn(support.MetadataError) -> Error {
+  fn(error) {
+    case error {
+      support.NoFrontmatter -> MissingFrontmatter(path)
+      support.InvalidFrontmatterLine(line) -> MissingField(path, line)
+      support.MissingField(field) -> MissingField(path, field)
+      support.InvalidDate(raw) -> InvalidDate(path, raw)
     }
-  })
-}
-
-fn parse_line(line: String) -> Result(#(String, String), Nil) {
-  case string.split_once(line, ":") {
-    Ok(#(key, value)) ->
-      Ok(#(string.trim(key), strip_quotes(string.trim(value))))
-    Error(Nil) -> Error(Nil)
-  }
-}
-
-fn strip_quotes(value: String) -> String {
-  case string.first(value), string.last(value) {
-    Ok("\""), Ok("\"") ->
-      value
-      |> string.drop_start(1)
-      |> string.drop_end(1)
-      |> string.replace("\\\"", "\"")
-    Ok("'"), Ok("'") -> value |> string.drop_start(1) |> string.drop_end(1)
-    _, _ -> value
-  }
-}
-
-fn split_source(source: String) -> Result(#(String, String), Nil) {
-  case string.starts_with(source, "---\n") {
-    False -> Error(Nil)
-    True ->
-      case string.split_once(string.drop_start(source, 4), "\n---\n") {
-        Ok(parts) -> Ok(parts)
-        Error(Nil) -> Error(Nil)
-      }
-  }
-}
-
-fn body(source: String) -> String {
-  case split_source(source) {
-    Ok(#(_, content)) -> string.trim(content)
-    Error(Nil) -> string.trim(source)
-  }
-}
-
-fn required_field(
-  fields: Dict(String, String),
-  name: String,
-  path: String,
-) -> Result(String, Error) {
-  case dict.get(fields, name) {
-    Ok(value) ->
-      case value == "" {
-        True -> Error(MissingField(path, name))
-        False -> Ok(value)
-      }
-    Error(Nil) -> Error(MissingField(path, name))
-  }
-}
-
-/// Blogatto stores dates in `YYYY-MM-DD HH:MM:SS +HH:MM` form and treats the
-/// frontmatter `date` as the last update. Qiita expects RFC 3339, so the
-/// offset is folded into UTC before it is written out.
-fn normalize_date(raw: String) -> Result(String, Nil) {
-  use input <- result.try(rfc3339_input(raw))
-  use parsed <- result.try(timestamp.parse_rfc3339(input))
-  Ok(timestamp.to_rfc3339(parsed, calendar.utc_offset))
-}
-
-fn rfc3339_input(raw: String) -> Result(String, Nil) {
-  case string.split_once(raw, " ") {
-    Error(Nil) -> Error(Nil)
-    Ok(#(date, time_and_zone)) ->
-      case string.split_once(time_and_zone, " ") {
-        Ok(#(time, offset)) -> Ok(date <> "T" <> time <> offset)
-        Error(Nil) -> Ok(date <> "T" <> time_and_zone <> "+00:00")
-      }
-  }
-}
-
-fn non_empty_tags(raw: String) -> List(String) {
-  let tags =
-    raw
-    |> string.split(",")
-    |> list.map(string.trim)
-    |> list.filter(fn(tag) { tag != "" })
-  case list.is_empty(tags) {
-    True -> ["ninjas.cl"]
-    False -> tags
   }
 }
 
 /// Convert djot's inline and fence syntax to the Markdown Qiita accepts.
-/// Fenced code is kept byte-for-byte apart from the info string, where djot
-/// attributes such as `{summary="..."}` are dropped because Qiita has no
-/// equivalent toggle.
 pub fn djot_to_markdown(body: String) -> String {
-  body
-  |> string.split("\n")
-  |> convert_lines(False, [])
-  |> list.reverse
-  |> string.join("\n")
-}
-
-fn convert_lines(
-  lines: List(String),
-  in_code_block: Bool,
-  acc: List(String),
-) -> List(String) {
-  case lines {
-    [] -> acc
-    [line, ..rest] ->
-      case is_fence(line) {
-        True ->
-          case in_code_block {
-            True -> convert_lines(rest, False, [line, ..acc])
-            False -> convert_lines(rest, True, [normalize_fence(line), ..acc])
-          }
-        False ->
-          case in_code_block {
-            True -> convert_lines(rest, True, [line, ..acc])
-            False ->
-              convert_lines(rest, False, [djot_to_markdown_line(line), ..acc])
-          }
-      }
-  }
-}
-
-fn is_fence(line: String) -> Bool {
-  string.starts_with(line, "```") || string.starts_with(line, "~~~")
-}
-
-fn normalize_fence(line: String) -> String {
-  let marker = case string.starts_with(line, "```") {
-    True -> "```"
-    False -> "~~~"
-  }
-  let info =
-    line
-    |> string.drop_start(string.length(marker))
-    |> string.trim
-  case string.split(info, " ") |> list.filter(fn(part) { part != "" }) {
-    [language, ..] -> marker <> language
-    [] -> marker
-  }
-}
-
-fn djot_to_markdown_line(line: String) -> String {
-  convert_delimiters(line)
-}
-
-/// Djot writes strong as `*text*` and emphasis as `_text_`; Markdown swaps
-/// those spellings. Only pairs outside code spans are converted, and an
-/// opener never starts in the middle of an ASCII identifier, which leaves
-/// snake_case names and arithmetic alone.
-fn convert_delimiters(text: String) -> String {
-  let star = find_delimiter(text, "*")
-  let underscore = find_delimiter(text, "_")
-  let chosen = case star, underscore {
-    Ok(star_match), Ok(underscore_match) ->
-      case star_match.position <= underscore_match.position {
-        True -> Ok(star_match)
-        False -> Ok(underscore_match)
-      }
-    Ok(match), Error(Nil) -> Ok(match)
-    Error(Nil), Ok(match) -> Ok(match)
-    Error(Nil), Error(Nil) -> Error(Nil)
-  }
-
-  case chosen {
-    Ok(match) -> {
-      let marker = case match.delimiter {
-        "*" -> "**"
-        "_" -> "*"
-        other -> other
-      }
-      match.before
-      <> marker
-      <> convert_delimiters(match.inner)
-      <> marker
-      <> convert_delimiters(match.after)
-    }
-    Error(Nil) -> text
-  }
-}
-
-fn find_delimiter(
-  text: String,
-  delimiter: String,
-) -> Result(DelimiterMatch, Nil) {
-  find_opener(string.to_graphemes(text), [], delimiter)
-}
-
-fn find_opener(
-  chars: List(String),
-  before: List(String),
-  delimiter: String,
-) -> Result(DelimiterMatch, Nil) {
-  case chars {
-    [] -> Error(Nil)
-    ["`", ..] -> {
-      let #(span, rest) = skip_code_span(chars)
-      find_opener(rest, [span, ..before], delimiter)
-    }
-    [char, ..rest] if char == delimiter -> {
-      let #(run, remaining) = take_run(char, chars)
-      case string.length(run) {
-        1 ->
-          case is_opener(before, rest, delimiter) {
-            True ->
-              case find_closer(rest, [], delimiter) {
-                Ok(#(inner, after)) ->
-                  Ok(DelimiterMatch(
-                    position: string.length(string.concat(list.reverse(before))),
-                    delimiter: delimiter,
-                    before: string.concat(list.reverse(before)),
-                    inner: string.concat(inner),
-                    after: string.concat(after),
-                  ))
-                Error(Nil) -> find_opener(rest, [char, ..before], delimiter)
-              }
-            False -> find_opener(rest, [char, ..before], delimiter)
-          }
-        _ -> find_opener(remaining, [run, ..before], delimiter)
-      }
-    }
-    [char, ..rest] -> find_opener(rest, [char, ..before], delimiter)
-  }
-}
-
-fn find_closer(
-  chars: List(String),
-  inner: List(String),
-  delimiter: String,
-) -> Result(#(List(String), List(String)), Nil) {
-  case chars {
-    [] -> Error(Nil)
-    ["`", ..] -> {
-      let #(span, rest) = skip_code_span(chars)
-      find_closer(rest, [span, ..inner], delimiter)
-    }
-    [char, ..rest] if char == delimiter -> {
-      let #(run, remaining) = take_run(char, chars)
-      case string.length(run) {
-        1 ->
-          case is_closer(inner, rest, delimiter) {
-            True -> Ok(#(list.reverse(inner), rest))
-            False -> find_closer(rest, [char, ..inner], delimiter)
-          }
-        _ -> find_closer(remaining, [run, ..inner], delimiter)
-      }
-    }
-    [char, ..rest] -> find_closer(rest, [char, ..inner], delimiter)
-  }
-}
-
-/// Runs of more than one delimiter are left alone: a line that already uses
-/// Markdown's `**strong**` must not be converted a second time.
-fn take_run(char: String, chars: List(String)) -> #(String, List(String)) {
-  case chars {
-    [next, ..rest] if next == char -> {
-      let #(run, remaining) = take_run(char, rest)
-      #(next <> run, remaining)
-    }
-    [] -> #("", chars)
-    [_, ..] -> #("", chars)
-  }
-}
-
-fn is_opener(
-  before: List(String),
-  rest: List(String),
-  delimiter: String,
-) -> Bool {
-  // ASCII identifiers and URLs may hold `_` without marking emphasis, but
-  // Japanese prose often puts a delimiter right after a letter. Only ASCII
-  // word characters block an opener; CJK letters and punctuation do not.
-  let previous_ok = case last_char(before) {
-    Ok(char) -> !is_ascii_word_char(char)
-    Error(Nil) -> True
-  }
-  let next_ok = case rest {
-    [char, ..] -> !is_whitespace(char) && char != delimiter
-    [] -> False
-  }
-  previous_ok && next_ok
-}
-
-fn is_closer(
-  inner: List(String),
-  rest: List(String),
-  delimiter: String,
-) -> Bool {
-  let previous_ok = case last_char(inner) {
-    Ok(char) -> !is_whitespace(char) && char != delimiter
-    Error(Nil) -> False
-  }
-  let next_ok = case rest {
-    [char, ..] -> char != delimiter
-    [] -> True
-  }
-  previous_ok && next_ok
-}
-
-/// Chunks are accumulated in reverse, so the most recent text is the head.
-fn last_char(chunks: List(String)) -> Result(String, Nil) {
-  case chunks {
-    [] -> Error(Nil)
-    [chunk, ..] -> string.last(chunk)
-  }
-}
-
-fn is_whitespace(char: String) -> Bool {
-  string.trim(char) == ""
-}
-
-fn is_ascii_word_char(char: String) -> Bool {
-  case string.to_utf_codepoints(char) {
-    [codepoint] ->
-      is_ascii_word_codepoint(string.utf_codepoint_to_int(codepoint))
-    _ -> False
-  }
-}
-
-fn is_ascii_word_codepoint(codepoint: Int) -> Bool {
-  { codepoint >= 48 && codepoint <= 57 }
-  || { codepoint >= 65 && codepoint <= 90 }
-  || { codepoint >= 97 && codepoint <= 122 }
-}
-
-fn skip_code_span(chars: List(String)) -> #(String, List(String)) {
-  let #(ticks, after_opening) = take_ticks(chars)
-  do_skip_code_span(after_opening, ticks, ticks)
-}
-
-fn take_ticks(chars: List(String)) -> #(String, List(String)) {
-  case chars {
-    ["`", ..rest] -> {
-      let #(ticks, remaining) = take_ticks(rest)
-      #("`" <> ticks, remaining)
-    }
-    _ -> #("", chars)
-  }
-}
-
-fn do_skip_code_span(
-  chars: List(String),
-  ticks: String,
-  acc: String,
-) -> #(String, List(String)) {
-  case chars {
-    [] -> #(acc <> ticks, [])
-    ["`", ..] -> {
-      let #(candidate, remaining) = take_ticks(chars)
-      case candidate == ticks {
-        True -> #(acc <> candidate, remaining)
-        False -> do_skip_code_span(remaining, ticks, acc <> candidate)
-      }
-    }
-    [char, ..rest] -> do_skip_code_span(rest, ticks, acc <> char)
-  }
-}
-
-/// Qiita cannot resolve site-root asset paths, so make them absolute using
-/// the production URL. Markdown destinations are the only place the site
-/// emits such paths.
-fn absolutize_local_paths(markdown: String) -> String {
-  string.replace(markdown, "](/", "](" <> site.production_url)
-}
-
-fn toml_string(value: String) -> String {
-  "\"" <> escape_basic(value) <> "\""
-}
-
-fn escape_basic(value: String) -> String {
-  value
-  |> string.to_graphemes
-  |> list.map(fn(char) {
-    case char {
-      "\"" -> "\\\""
-      "\\" -> "\\\\"
-      "\n" -> "\\n"
-      "\r" -> "\\r"
-      "\t" -> "\\t"
-      other -> other
-    }
-  })
-  |> string.concat
-}
-
-/// Newlines stay literal inside a TOML multiline basic string. Quotes and
-/// backslashes are escaped so a body can never close the string early or
-/// turn a line ending into a continuation.
-fn toml_multiline_string(value: String) -> String {
-  value
-  |> string.to_graphemes
-  |> list.map(fn(char) {
-    case char {
-      "\"" -> "\\\""
-      "\\" -> "\\\\"
-      "\r" -> "\\r"
-      other -> other
-    }
-  })
-  |> string.concat
+  support.djot_to_markdown(body)
 }

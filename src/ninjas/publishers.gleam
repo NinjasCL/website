@@ -18,6 +18,7 @@ pub const self = "ninjas.cl"
 pub type Publisher {
   Publisher(
     name: String,
+    aliases: List(String),
     language: String,
     format: String,
     config_file: String,
@@ -27,6 +28,7 @@ pub type Publisher {
 
 pub const qiita = Publisher(
   name: "qiita",
+  aliases: [],
   language: "ja",
   format: "markdown",
   config_file: "qiita.toml",
@@ -38,6 +40,7 @@ pub const qiita = Publisher(
 /// statuses far below a post's length.
 pub const akkoma = Publisher(
   name: "akkoma",
+  aliases: [],
   language: "en",
   format: "markdown",
   config_file: "akkoma.toml",
@@ -46,14 +49,16 @@ pub const akkoma = Publisher(
 
 pub const dev_to = Publisher(
   name: "dev.to",
+  aliases: ["forem"],
   language: "en",
   format: "markdown",
-  config_file: "dev-to.toml",
+  config_file: "forem.toml",
   source_file: "index-en.djot",
 )
 
 pub const medium = Publisher(
   name: "medium",
+  aliases: [],
   language: "en",
   format: "markdown",
   config_file: "medium.toml",
@@ -63,14 +68,16 @@ pub const medium = Publisher(
 /// Destinations that need a separate config file.
 pub const external = [qiita, akkoma, dev_to, medium]
 
-/// Every value the tag accepts, including the site itself.
-pub const known = [self, "qiita", "akkoma", "dev.to", "medium"]
+/// Every value the tag accepts, including the site itself and every alias.
+pub const known = [self, "qiita", "akkoma", "dev.to", "forem", "medium"]
 
-/// Look up a destination by its tag value, ignoring case and surrounding
-/// whitespace. `ninjas.cl` has no config file and so is not a publisher here.
+/// Look up a destination by its tag value or an alias, ignoring case and
+/// surrounding whitespace. `ninjas.cl` has no config file and so is not a
+/// publisher here.
 pub fn for_name(name: String) -> Option(Publisher) {
+  let wanted = normalize(name)
   list.find(external, fn(publisher) {
-    publisher.name == string.lowercase(string.trim(name))
+    publisher.name == wanted || list.contains(publisher.aliases, wanted)
   })
   |> option.from_result
 }
@@ -92,10 +99,23 @@ pub fn declared(source: String) -> List(String) {
   }
 }
 
-/// Whether a source authorizes one destination.
+/// Whether a source authorizes one destination. A post may name either the
+/// canonical name or an alias, so both sides are resolved before comparing.
 pub fn is_declared(source: String, name: String) -> Bool {
-  let wanted = string.lowercase(string.trim(name))
-  list.any(declared(source), fn(entry) { entry == wanted })
+  let wanted = canonical_name(name)
+  list.any(declared(source), fn(entry) { canonical_name(entry) == wanted })
+}
+
+fn canonical_name(name: String) -> String {
+  let wanted = normalize(name)
+  case for_name(wanted) {
+    option.Some(publisher) -> publisher.name
+    option.None -> wanted
+  }
+}
+
+fn normalize(name: String) -> String {
+  string.lowercase(string.trim(name))
 }
 
 /// Tag values this site has no config file for. A non-empty result means a
@@ -137,7 +157,7 @@ fn value(raw: String, key: String) -> Option(String) {
 fn parse_names(raw: String) -> List(String) {
   raw
   |> string.split(",")
-  |> list.map(fn(part) { string.lowercase(string.trim(part)) })
+  |> list.map(normalize)
   |> list.filter(fn(name) { name != "" })
   |> unique([])
 }

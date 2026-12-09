@@ -114,3 +114,20 @@ pub fn draft_preview_without_arguments_reports_missing_drafts_test() {
 pub fn draft_path_is_always_inside_the_drafts_directory_test() {
   assert drafts.draft_path("mi-post") == "./drafts/mi-post"
 }
+
+pub fn draft_frontmatter_includes_default_publishers_test() {
+  let content =
+    drafts.frontmatter("Hola Mundo", "hola-mundo", "2026-01-02 03:04:05 +00:00")
+
+  assert content
+    == "---\n"
+    <> "title: Hola Mundo\n"
+    <> "slug: hola-mundo\n"
+    <> "date: 2026-01-02 03:04:05 +00:00\n"
+    <> "description: Descripción pendiente.\n"
+    <> "featured_image: /img/Ninjas.png\n"
+    <> "tags: general\n"
+    <> "publisher: ninjas.cl, qiita, akkoma, forem\n"
+    <> "---\n\n"
+    <> "Escribe aquí el contenido en djot.\n"
+}

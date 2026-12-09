@@ -75,6 +75,18 @@ tasks:
     cmds:
       - gleam run -m akkoma -- --auth-refresh
 
+  forem:
+    aliases: [fm]
+    desc: Generate forem.toml for a post (defaults to the latest English post)
+    cmds:
+      - gleam run -m forem -- {{.CLI_ARGS}}
+
+  forem.publish:
+    aliases: [fp]
+    desc: Publish a generated forem.toml to dev.to (defaults to the latest English post)
+    cmds:
+      - gleam run -m forem -- --publish {{.CLI_ARGS}}
+
   translate:
     aliases: [t]
     desc: Translate the latest post (or one post) to en/ja/pt with OpenCode (TRANSLATE_MODEL overrides the model; default opencode/big-pickle)

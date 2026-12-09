@@ -30,13 +30,12 @@ The featured-image command SHALL select exactly one image: a random Wikimedia Co
 - **WHEN** a search returns no supported image
 - **THEN** the command reports that no usable image was found and writes nothing
 
-### Requirement: The image lands as two size-named derivatives
-
-The selected image SHALL land in the target post directory as two derivatives rendered by the repository's own image pipeline: the cover `cover-1280x720.<ext>` — a 1280x720 center crop — and the featured `featured-<W>x<H>.<ext>`, capped at 1280 pixels wide, never upscaled, and named with the size it actually is. No intermediate download file SHALL be left behind in the post directory.
+### Requirement: The image lands as size-named derivatives
+The selected image SHALL land in the target post directory as three derivatives rendered by the repository's own image pipeline: the cover `cover-1280x720.<ext>` — a 1280x720 center crop — the featured `featured-<W>x<H>.<ext>`, capped at 1280 pixels wide, never upscaled, and named with the size it actually is, and the OpenGraph `opengraph-1200x630.<ext>` — a 1200x630 center crop from the original image. No intermediate download file SHALL be left behind in the post directory.
 
 #### Scenario: A wide raster image lands capped and cropped
 - **WHEN** the selected image is wider than 1280 pixels
-- **THEN** the post directory contains `featured-1280x<H>.<ext>` resized to 1280 pixels wide and `cover-1280x720.<ext>`
+- **THEN** the post directory contains `featured-1280x<H>.<ext>` resized to 1280 pixels wide, `cover-1280x720.<ext>`, and `opengraph-1200x630.<ext>`
 
 #### Scenario: A narrow image is never upscaled
 - **WHEN** the selected image is narrower than the cap
@@ -45,7 +44,7 @@ The selected image SHALL land in the target post directory as two derivatives re
 #### Scenario: An SVG keeps its vector bytes
 - **WHEN** the selected image is an SVG
 - **THEN** the featured derivative stays vector and its name carries the intrinsic size
-- **AND** the cover is a rasterized PNG
+- **AND** the cover and the OpenGraph derivative are rasterized PNGs
 
 ### Requirement: The target post is selected by slug, path, or recency
 
@@ -92,8 +91,7 @@ The default-language variant's body SHALL open with the featured derivative as a
 - **THEN** the figure is inserted above it and the image stays in the body
 
 ### Requirement: Re-running replaces the previous images after asking
-
-Images an earlier run left in the post directory — the cover, any size-named featured derivative, and the legacy unnamed original — SHALL be deleted by a new successful run. A run SHALL ask before replacing them, with an empty answer or end-of-file declining, unless `--force` is given. When no previous image exists, the run SHALL proceed without asking.
+Images an earlier run left in the post directory — the cover, the OpenGraph derivative, any size-named featured derivative, and the legacy unnamed original — SHALL be deleted by a new successful run. A run SHALL ask before replacing them, with an empty answer or end-of-file declining, unless `--force` is given. When no previous image exists, the run SHALL proceed without asking.
 
 #### Scenario: The prompt declines to overwrite
 - **WHEN** a previous run's images exist and the prompt is answered with anything but an affirmative

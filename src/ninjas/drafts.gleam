@@ -239,7 +239,9 @@ fn validate_title(title: String) -> Result(String, Error) {
   }
 }
 
-fn frontmatter(title: String, slug: String, date: String) -> String {
+/// Build the default Spanish draft frontmatter. New posts include the
+/// publisher tag so publishing commands know which destinations are allowed.
+pub fn frontmatter(title: String, slug: String, date: String) -> String {
   "---\n"
   <> "title: "
   <> title
@@ -253,6 +255,7 @@ fn frontmatter(title: String, slug: String, date: String) -> String {
   <> "description: Descripción pendiente.\n"
   <> "featured_image: /img/Ninjas.png\n"
   <> "tags: general\n"
+  <> "publisher: ninjas.cl, qiita, akkoma, forem\n"
   <> "---\n\n"
   <> "Escribe aquí el contenido en djot.\n"
 }

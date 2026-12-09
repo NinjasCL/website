@@ -16,7 +16,7 @@
 //// no client-to-server ActivityPub endpoint: the Mastodon-compatible API
 //// wraps the request into a federated ActivityPub note.
 
-import gleam/dict.{type Dict}
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/http
 import gleam/http/request
@@ -26,12 +26,12 @@ import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option}
-import gleam/order
 import gleam/result
 import gleam/string
 import gleam/time/calendar
 import gleam/time/timestamp
 import gleam/uri
+import ninjas/publisher_support as support
 import ninjas/publishers
 import simplifile
 import site
@@ -169,10 +169,10 @@ type Candidate {
 /// Gleam strings are binaries, while Erlang's argument list and `os:getenv/1`
 /// return charlists. The shim converts them at the boundary so this module
 /// stays in Gleam.
-@external(erlang, "akkoma_ffi", "arguments")
+@external(erlang, "publisher_ffi", "arguments")
 fn command_line_arguments() -> List(String)
 
-@external(erlang, "akkoma_ffi", "environment")
+@external(erlang, "publisher_ffi", "environment")
 fn environment(name: String) -> String
 
 pub fn main() -> Nil {
@@ -533,7 +533,11 @@ pub fn generate(
     }
     Latest -> {
       use candidates <- result.try(load_candidates(blog_directory))
-      case most_recent(candidates) {
+      case
+        support.most_recent(candidates, fn(candidate) {
+          candidate.metadata.last_updated_at
+        })
+      {
         Ok(candidate) -> generate_candidate(candidate, 0, limits, instance)
         Error(Nil) -> Error(NoEnglishPosts(blog_directory))
       }
@@ -716,55 +720,16 @@ pub fn token_from_sources(
   dotenv: String,
   environment_token: String,
 ) -> Result(String, Error) {
-  let file_token = case dotenv_value(dotenv, "AKKOMA_TOKEN") {
-    option.Some(value) -> {
-      let token = string.trim(value)
-      case token == "" {
-        True -> option.None
-        False -> option.Some(token)
-      }
-    }
-    option.None -> option.None
-  }
-  case file_token {
+  case support.token_from_sources(dotenv, environment_token, "AKKOMA_TOKEN") {
     option.Some(token) -> Ok(token)
-    option.None ->
-      case string.trim(environment_token) == "" {
-        True -> Error(MissingToken)
-        False -> Ok(string.trim(environment_token))
-      }
+    option.None -> Error(MissingToken)
   }
 }
 
 /// Parse one `KEY=value` entry from dotenv content. Comments, `export`
 /// prefixes, and matching single or double quotes are supported.
 pub fn dotenv_value(content: String, key: String) -> Option(String) {
-  case
-    list.find_map(string.split(content, "\n"), fn(line) {
-      let trimmed = string.trim(line)
-      case trimmed == "" || string.starts_with(trimmed, "#") {
-        True -> Error(Nil)
-        False -> {
-          let entry = case string.starts_with(trimmed, "export ") {
-            True -> string.drop_start(trimmed, 7)
-            False -> trimmed
-          }
-          case string.split_once(entry, "=") {
-            Ok(#(name, value)) -> {
-              case string.trim(name) == key {
-                True -> Ok(strip_quotes(string.trim(value)))
-                False -> Error(Nil)
-              }
-            }
-            Error(Nil) -> Error(Nil)
-          }
-        }
-      }
-    })
-  {
-    Ok(value) -> option.Some(value)
-    Error(Nil) -> option.None
-  }
+  support.dotenv_value(content, key)
 }
 
 /// The target instance for one invocation: `.env`'s `AKKOMA_URL`, trimmed
@@ -800,7 +765,9 @@ fn selected_directories(
     Latest -> {
       use candidates <- result.try(load_candidates(blog_directory))
       use candidate <- result.try(
-        most_recent(candidates)
+        support.most_recent(candidates, fn(candidate) {
+          candidate.metadata.last_updated_at
+        })
         |> result.map_error(fn(_) { NoEnglishPosts(blog_directory) }),
       )
       Ok([candidate.directory])
@@ -858,14 +825,37 @@ pub fn parse_publisher_toml(
 ) -> Result(PublisherStatus, String) {
   use document <- result.try(
     tom.parse(content)
-    |> result.map_error(describe_toml_parse_error),
+    |> result.map_error(support.describe_toml_parse_error),
   )
-  use status <- result.try(required_toml_string(document, "status"))
-  use language <- result.try(required_toml_string(document, "language"))
-  use visibility <- result.try(required_toml_string(document, "visibility"))
-  use content_type <- result.try(required_toml_string(document, "content_type"))
-  use instance <- result.try(required_toml_string(document, "instance"))
-  use status_id <- result.try(optional_toml_string(document, "akkoma_status_id"))
+  use status <- result.try(support.required_toml_string(
+    document,
+    "status",
+    "status",
+  ))
+  use language <- result.try(support.required_toml_string(
+    document,
+    "language",
+    "language",
+  ))
+  use visibility <- result.try(support.required_toml_string(
+    document,
+    "visibility",
+    "visibility",
+  ))
+  use content_type <- result.try(support.required_toml_string(
+    document,
+    "content_type",
+    "content_type",
+  ))
+  use instance <- result.try(support.required_toml_string(
+    document,
+    "instance",
+    "instance",
+  ))
+  use status_id <- result.try(support.optional_toml_string(
+    document,
+    "akkoma_status_id",
+  ))
 
   Ok(PublisherStatus(
     status: status,
@@ -875,47 +865,6 @@ pub fn parse_publisher_toml(
     instance: instance,
     status_id: status_id,
   ))
-}
-
-fn required_toml_string(
-  document: Dict(String, tom.Toml),
-  key: String,
-) -> Result(String, String) {
-  case tom.get_string(document, [key]) {
-    Ok(value) -> Ok(value)
-    Error(error) -> Error(key <> ": " <> describe_toml_get_error(error))
-  }
-}
-
-fn optional_toml_string(
-  document: Dict(String, tom.Toml),
-  key: String,
-) -> Result(Option(String), String) {
-  case tom.get_string(document, [key]) {
-    Ok(value) ->
-      Ok(case value == "" {
-        True -> option.None
-        False -> option.Some(value)
-      })
-    Error(tom.NotFound(_)) -> Ok(option.None)
-    Error(error) -> Error(key <> ": " <> describe_toml_get_error(error))
-  }
-}
-
-fn describe_toml_parse_error(error: tom.ParseError) -> String {
-  case error {
-    tom.Unexpected(got, expected) ->
-      "unexpected " <> got <> "; expected " <> expected
-    tom.KeyAlreadyInUse(key) -> "duplicate key " <> string.join(key, ".")
-  }
-}
-
-fn describe_toml_get_error(error: tom.GetError) -> String {
-  case error {
-    tom.NotFound(key) -> "missing " <> string.join(key, ".")
-    tom.WrongType(key, expected, got) ->
-      string.join(key, ".") <> " should be " <> expected <> " but was " <> got
-  }
 }
 
 /// Build the status request from a parsed file. An existing status id
@@ -1017,7 +966,8 @@ pub fn apply_status_id(
 ) -> String {
   case existing {
     option.Some(_) -> content
-    option.None -> set_toml_string_field(content, "akkoma_status_id", status_id)
+    option.None ->
+      support.set_toml_string_field(content, "akkoma_status_id", status_id)
   }
 }
 
@@ -1030,27 +980,6 @@ fn remember_status_id(
   case updated == file.content {
     True -> Ok(Nil)
     False -> write_akkoma_file(file.directory, updated)
-  }
-}
-
-fn set_toml_string_field(
-  content: String,
-  key: String,
-  value: String,
-) -> String {
-  let prefix = key <> " = "
-  let lines = string.split(content, "\n")
-  let found = list.any(lines, fn(line) { string.starts_with(line, prefix) })
-  let updated =
-    list.map(lines, fn(line) {
-      case string.starts_with(line, prefix) {
-        True -> prefix <> toml_string(value)
-        False -> line
-      }
-    })
-  case found {
-    True -> string.join(updated, "\n")
-    False -> content <> key <> " = " <> toml_string(value) <> "\n"
   }
 }
 
@@ -1346,28 +1275,6 @@ pub fn set_dotenv_field(content: String, key: String, value: String) -> String {
   }
 }
 
-/// Dates are normalized to the same UTC RFC 3339 shape, so lexical order is
-/// chronological order.
-fn most_recent(candidates: List(Candidate)) -> Result(Candidate, Nil) {
-  case candidates {
-    [] -> Error(Nil)
-    [first, ..rest] ->
-      Ok(
-        list.fold(rest, first, fn(current, candidate) {
-          case
-            string.compare(
-              candidate.metadata.last_updated_at,
-              current.metadata.last_updated_at,
-            )
-          {
-            order.Gt -> candidate
-            order.Eq | order.Lt -> current
-          }
-        }),
-      )
-  }
-}
-
 fn write_akkoma_file(directory: String, content: String) -> Result(Nil, Error) {
   let output_path = directory <> "/akkoma.toml"
   simplifile.write(output_path, content)
@@ -1494,7 +1401,7 @@ pub fn render_toml(
 
   "# Generated by `gleam run -m akkoma`; edit the djot source instead.\n"
   <> "status = \"\"\"\n"
-  <> toml_multiline_string(announcement)
+  <> support.toml_multiline_string(announcement)
   <> "\"\"\"\n"
   <> "language = \"en\"\n"
   <> "visibility = \"public\"\n"
@@ -1503,13 +1410,13 @@ pub fn render_toml(
   <> instance
   <> "\"\n"
   <> "last_updated_at = "
-  <> toml_string(metadata.last_updated_at)
+  <> support.toml_string(metadata.last_updated_at)
   <> "\n"
   <> "slug = "
-  <> toml_string(metadata.slug)
+  <> support.toml_string(metadata.slug)
   <> "\n"
   <> "source_url = "
-  <> toml_string(source_url)
+  <> support.toml_string(source_url)
   <> "\n"
   <> "akkoma_status_id = \"\"\n"
 }
@@ -1518,22 +1425,36 @@ pub fn render_toml(
 /// same flat `key: value` form blogatto reads, so no YAML dependency is
 /// needed here.
 pub fn parse_metadata(path: String, source: String) -> Result(Metadata, Error) {
-  use parts <- result.try(
-    split_source(source)
-    |> result.replace_error(MissingFrontmatter(path)),
+  use fields <- result.try(
+    support.frontmatter_fields(source)
+    |> result.map_error(metadata_error(path)),
   )
-  let #(raw_frontmatter, _) = parts
-  use fields <- result.try(parse_frontmatter(path, raw_frontmatter))
-  use title <- result.try(required_field(fields, "title", path))
-  use slug <- result.try(required_field(fields, "slug", path))
-  use description <- result.try(required_field(fields, "description", path))
-  use raw_date <- result.try(required_field(fields, "date", path))
+  use title <- result.try(
+    fields
+    |> support.require_field("title")
+    |> result.map_error(metadata_error(path)),
+  )
+  use slug <- result.try(
+    fields
+    |> support.require_field("slug")
+    |> result.map_error(metadata_error(path)),
+  )
+  use description <- result.try(
+    fields
+    |> support.require_field("description")
+    |> result.map_error(metadata_error(path)),
+  )
+  use raw_date <- result.try(
+    fields
+    |> support.require_field("date")
+    |> result.map_error(metadata_error(path)),
+  )
   use last_updated_at <- result.try(
-    normalize_date(raw_date)
+    support.normalize_date(raw_date)
     |> result.replace_error(InvalidDate(path, raw_date)),
   )
   let tags = case dict.get(fields, "tags") {
-    Ok(raw) -> non_empty_tags(raw)
+    Ok(raw) -> support.non_empty_tags(raw)
     Error(Nil) -> ["ninjas.cl"]
   }
 
@@ -1546,134 +1467,13 @@ pub fn parse_metadata(path: String, source: String) -> Result(Metadata, Error) {
   ))
 }
 
-fn parse_frontmatter(
-  path: String,
-  raw: String,
-) -> Result(Dict(String, String), Error) {
-  let lines =
-    raw
-    |> string.split("\n")
-    |> list.map(string.trim)
-    |> list.filter(fn(line) { line != "" && !string.starts_with(line, "#") })
-  list.try_fold(lines, dict.new(), fn(fields, line) {
-    case parse_line(line) {
-      Ok(#(key, value)) -> Ok(dict.insert(fields, key, value))
-      Error(Nil) -> Error(MissingField(path, line))
+fn metadata_error(path: String) -> fn(support.MetadataError) -> Error {
+  fn(error) {
+    case error {
+      support.NoFrontmatter -> MissingFrontmatter(path)
+      support.InvalidFrontmatterLine(line) -> MissingField(path, line)
+      support.MissingField(field) -> MissingField(path, field)
+      support.InvalidDate(raw) -> InvalidDate(path, raw)
     }
-  })
-}
-
-fn parse_line(line: String) -> Result(#(String, String), Nil) {
-  case string.split_once(line, ":") {
-    Ok(#(key, value)) ->
-      Ok(#(string.trim(key), strip_quotes(string.trim(value))))
-    Error(Nil) -> Error(Nil)
   }
-}
-
-fn strip_quotes(value: String) -> String {
-  case string.first(value), string.last(value) {
-    Ok("\""), Ok("\"") ->
-      value
-      |> string.drop_start(1)
-      |> string.drop_end(1)
-      |> string.replace("\\\"", "\"")
-    Ok("'"), Ok("'") -> value |> string.drop_start(1) |> string.drop_end(1)
-    _, _ -> value
-  }
-}
-
-fn split_source(source: String) -> Result(#(String, String), Nil) {
-  case string.starts_with(source, "---\n") {
-    False -> Error(Nil)
-    True ->
-      case string.split_once(string.drop_start(source, 4), "\n---\n") {
-        Ok(parts) -> Ok(parts)
-        Error(Nil) -> Error(Nil)
-      }
-  }
-}
-
-fn required_field(
-  fields: Dict(String, String),
-  name: String,
-  path: String,
-) -> Result(String, Error) {
-  case dict.get(fields, name) {
-    Ok(value) ->
-      case value == "" {
-        True -> Error(MissingField(path, name))
-        False -> Ok(value)
-      }
-    Error(Nil) -> Error(MissingField(path, name))
-  }
-}
-
-/// Blogatto stores dates in `YYYY-MM-DD HH:MM:SS +HH:MM` form and treats the
-/// frontmatter `date` as the last update. The export records UTC RFC 3339,
-/// so the offset is folded in before it is written out.
-fn normalize_date(raw: String) -> Result(String, Nil) {
-  use input <- result.try(rfc3339_input(raw))
-  use parsed <- result.try(timestamp.parse_rfc3339(input))
-  Ok(timestamp.to_rfc3339(parsed, calendar.utc_offset))
-}
-
-fn rfc3339_input(raw: String) -> Result(String, Nil) {
-  case string.split_once(raw, " ") {
-    Error(Nil) -> Error(Nil)
-    Ok(#(date, time_and_zone)) ->
-      case string.split_once(time_and_zone, " ") {
-        Ok(#(time, offset)) -> Ok(date <> "T" <> time <> offset)
-        Error(Nil) -> Ok(date <> "T" <> time_and_zone <> "+00:00")
-      }
-  }
-}
-
-fn non_empty_tags(raw: String) -> List(String) {
-  let tags =
-    raw
-    |> string.split(",")
-    |> list.map(string.trim)
-    |> list.filter(fn(tag) { tag != "" })
-  case list.is_empty(tags) {
-    True -> ["ninjas.cl"]
-    False -> tags
-  }
-}
-
-fn toml_string(value: String) -> String {
-  "\"" <> escape_basic(value) <> "\""
-}
-
-fn escape_basic(value: String) -> String {
-  value
-  |> string.to_graphemes
-  |> list.map(fn(char) {
-    case char {
-      "\"" -> "\\\""
-      "\\" -> "\\\\"
-      "\n" -> "\\n"
-      "\r" -> "\\r"
-      "\t" -> "\\t"
-      other -> other
-    }
-  })
-  |> string.concat
-}
-
-/// Newlines stay literal inside a TOML multiline basic string. Quotes and
-/// backslashes are escaped so a status can never close the string early or
-/// turn a line ending into a continuation.
-fn toml_multiline_string(value: String) -> String {
-  value
-  |> string.to_graphemes
-  |> list.map(fn(char) {
-    case char {
-      "\"" -> "\\\""
-      "\\" -> "\\\\"
-      "\r" -> "\\r"
-      other -> other
-    }
-  })
-  |> string.concat
 }
