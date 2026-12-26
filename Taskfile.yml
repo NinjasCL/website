@@ -89,7 +89,7 @@ tasks:
 
   translate:
     aliases: [t]
-    desc: Translate the latest post (or one post) to en/ja/pt with OpenCode (TRANSLATE_MODEL overrides the model, TRANSLATE_FALLBACK_MODEL the failure fallback; defaults opencode/big-pickle and opencode-go/glm-5.3)
+    desc: Translate the latest post (or one post) to en/ja/pt with OpenCode (TRANSLATE_MODEL overrides the model, TRANSLATE_FALLBACK_MODEL the first failure fallback, and TRANSLATE_FINAL_FALLBACK the last resort; defaults opencode/big-pickle, opencode-go/glm-5.3, and ollama/qwen3.5:9b)
     silent: true
     preconditions:
       - sh: command -v opencode
@@ -136,10 +136,10 @@ tasks:
 
         dir=$(dirname "$source")
 
-        # First attempt uses the default model (TRANSLATE_MODEL overrides it).
-        # A failed run retries once with the fallback model (TRANSLATE_FALLBACK_MODEL
-        # overrides it) — an explicit model, because a bare `opencode run` falls back
-        # to opencode's own default (big-pickle), which OpenCode Go blocks.
+        # Translation fallback chain:
+        # 1. TRANSLATE_MODEL (default: opencode/big-pickle)
+        # 2. TRANSLATE_FALLBACK_MODEL (default: opencode-go/glm-5.3)
+        # 3. TRANSLATE_FINAL_FALLBACK (default: ollama/qwen3.5:9b via "opencode launch opencode --model qwen3.5:9b")
         translate_once() {
           opencode run --auto "$@" --title "Translate $source" --file AGENTS.md --file "$source" \
             "Translate the blog post at $source from Spanish into English, Japanese, and Brazilian Portuguese.
@@ -161,11 +161,16 @@ tasks:
         }
 
         model=${TRANSLATE_MODEL:-opencode/big-pickle}
-        fallback=${TRANSLATE_FALLBACK_MODEL:-opencode-go/glm-5.3}
+        fallback1=${TRANSLATE_FALLBACK_MODEL:-opencode-go/glm-5.3}
+        fallback2="${TRANSLATE_FINAL_FALLBACK:-opencode -- ollama launch opencode --model qwen3.5:9b}"
+
         echo "translate: translating $source with $model"
         if ! translate_once --model "$model"; then
-          echo "translate: $model failed; retrying with the fallback model $fallback" >&2
-          translate_once --model "$fallback"
+          echo "translate: $model failed; retrying with the fallback model $fallback1" >&2
+          translate_once --model "$fallback1" || {
+            echo "translate: $fallback1 failed; retrying with the final fallback $fallback2" >&2
+            eval "translate_once $fallback2"
+          }
         fi
 
   draft:
