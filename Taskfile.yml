@@ -182,45 +182,45 @@ tasks:
   opencode.glm53:
     aliases: [ogl]
     desc: Open Opencode with glm53 model
-    silent: true
+    silent: false
     cmds:
       - |
         if [ -n "$1" ]; then
           shift
-          opencode run --auto "$@"
+          opencode run "$@"
         else
-          opencode run --auto
+          opencode run
         fi
 
   opencode.bigpickle:
     aliases: [obp]
     desc: Open Opencode with big-pickle model
-    silent: true
+    silent: false
     cmds:
       - |
         if [ -n "$1" ]; then
           shift
-          opencode run --auto --model opencode/big-pickle "$@"
+          opencode run --model opencode/big-pickle "$@"
         else
-          opencode run --auto --model opencode/big-pickle
+          opencode run --model opencode/big-pickle
         fi
 
   opencode.qwen:
     aliases: [oqwen]
     desc: Open Opencode with qwen3.5:9b model via Ollama
-    silent: true
+    silent: false
     cmds:
       - |
         if [ -n "$1" ]; then
           shift
-          opencode run --auto --model ollama/qwen3.5:9b "$@"
+          opencode run --model ollama/qwen3.5:9b "$@"
         else
-          opencode run --auto --model ollama/qwen3.5:9b
+          opencode run --model ollama/qwen3.5:9b
         fi
 
   opencode:
     desc: Open Opencode with glm53 model (default)
-    silent: true
+    silent: false
     deps: [opencode.glm53]
 
   images.featured:
