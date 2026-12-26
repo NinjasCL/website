@@ -290,6 +290,122 @@ pub fn forem_fence_attributes_are_dropped_test() {
 }
 
 // ---------------------------------------------------------------------------
+// Liquid tags and figure attributes
+// ---------------------------------------------------------------------------
+
+/// One body fragment's generated export, parsed back out.
+fn generated_body(body: String) -> String {
+  let source =
+    "---\ntitle: T\nslug: t\ndate: 2026-01-01 00:00:00 +00:00\ndescription: D\n---\n\n"
+    <> body
+  let assert Ok(content) =
+    forem.source_to_toml("./blog/t/index-en.djot", source, "https://dev.to")
+  let assert Ok(article) = forem.parse_publisher_toml(content)
+  article.body
+}
+
+pub fn forem_github_fences_become_embeds_test() {
+  let body =
+    generated_body(
+      "```github\nNinjasCL/spinners | Frases para LLMs - Spinner Verbs\n```\n",
+    )
+
+  assert string.contains(
+    body,
+    "{% embed https://github.com/NinjasCL/spinners %}",
+  )
+  assert !string.contains(body, "```github")
+  assert !string.contains(body, "Frases para LLMs")
+}
+
+pub fn forem_github_fence_deeper_paths_are_trimmed_test() {
+  let body =
+    generated_body(
+      "```github\nNinjasCL-archive/wren-cli/tree/golang | Un servidor en Go\n```\n",
+    )
+
+  assert string.contains(
+    body,
+    "{% embed https://github.com/NinjasCL-archive/wren-cli %}",
+  )
+  assert !string.contains(body, "tree/golang")
+}
+
+pub fn forem_youtube_fences_become_watch_urls_test() {
+  let body =
+    generated_body(
+      "```youtube\nJNWPsaO4PNM\n```\n\n```youtube\nhttps://youtu.be/K1rUXtmQZE8\n```\n",
+    )
+
+  assert string.contains(
+    body,
+    "{% embed https://www.youtube.com/watch?v=JNWPsaO4PNM %}",
+  )
+  assert string.contains(body, "{% embed https://youtu.be/K1rUXtmQZE8 %}")
+  assert !string.contains(body, "```youtube")
+}
+
+pub fn forem_embed_fences_pass_urls_through_test() {
+  let body =
+    generated_body(
+      "```embed\nhttps://codeberg.org/ninjas/point-of-sale | ninjas/point-of-sale | Un POS\n```\n",
+    )
+
+  assert string.contains(
+    body,
+    "{% embed https://codeberg.org/ninjas/point-of-sale %}",
+  )
+  assert !string.contains(body, "Un POS")
+}
+
+pub fn forem_ninjas_fences_embed_the_site_post_test() {
+  let body =
+    generated_body(
+      "```ninjas\naventuras-con-emacs | Aventuras con Emacs | Un post | /blog/aventuras-con-emacs/cover.jpg\n```\n",
+    )
+
+  assert string.contains(
+    body,
+    "{% embed https://ninjas.cl/blog/en/aventuras-con-emacs/ %}",
+  )
+  assert !string.contains(body, "cover.jpg")
+}
+
+pub fn forem_untargeted_embed_fences_are_dropped_test() {
+  let body = generated_body("```github\n```\n")
+
+  assert !string.contains(body, "```github")
+  assert !string.contains(body, "{% embed")
+}
+
+pub fn forem_figure_attributes_are_dropped_test() {
+  let body =
+    generated_body(
+      "![Carmen](/blog/t/featured-1280x1152.jpg){.post-figure}\n\n"
+      <> "{.post-figure-caption}\n"
+      <> "> *\"Carmen Sandiego Floppy.jpg\" — Jason Scott, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0)*\n",
+    )
+
+  assert string.contains(
+    body,
+    "![Carmen](https://ninjas.cl/blog/t/featured-1280x1152.jpg)",
+  )
+  assert !string.contains(body, "post-figure")
+  assert string.contains(body, "Jason Scott")
+}
+
+pub fn forem_code_braces_are_preserved_test() {
+  let body =
+    generated_body(
+      "```zig\ntry personas.put(1, Persona{.nombre = \"Camilo\"});\n```\n\n"
+      <> "```heex\n{#for entry <- @entries}\n```\n",
+    )
+
+  assert string.contains(body, "Persona{.nombre = \"Camilo\"}")
+  assert string.contains(body, "{#for entry <- @entries}")
+}
+
+// ---------------------------------------------------------------------------
 // Image references
 // ---------------------------------------------------------------------------
 

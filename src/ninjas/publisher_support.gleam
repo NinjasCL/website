@@ -449,16 +449,31 @@ fn is_fence(line: String) -> Bool {
   string.starts_with(line, "```") || string.starts_with(line, "~~~")
 }
 
-fn normalize_fence(line: String) -> String {
-  let marker = case string.starts_with(line, "```") {
+/// The fence marker a line opens with.
+fn fence_marker(line: String) -> String {
+  case string.starts_with(line, "```") {
     True -> "```"
     False -> "~~~"
   }
-  let info =
-    line
-    |> string.drop_start(string.length(marker))
-    |> string.trim
-  case string.split(info, " ") |> list.filter(fn(part) { part != "" }) {
+}
+
+/// A fence's info string, without its marker.
+fn fence_info(line: String) -> String {
+  line
+  |> string.drop_start(string.length(fence_marker(line)))
+  |> string.trim
+}
+
+/// A fence's info string split into words, without blanks.
+fn fence_words(line: String) -> List(String) {
+  fence_info(line)
+  |> string.split(" ")
+  |> list.filter(fn(word) { word != "" })
+}
+
+fn normalize_fence(line: String) -> String {
+  let marker = fence_marker(line)
+  case fence_words(line) {
     [language, ..] -> marker <> language
     [] -> marker
   }
@@ -466,6 +481,220 @@ fn normalize_fence(line: String) -> String {
 
 fn djot_to_markdown_line(line: String) -> String {
   convert_delimiters(line)
+}
+
+// ---------------------------------------------------------------------------
+// Forem conversion
+// ---------------------------------------------------------------------------
+
+/// Convert djot's inline and fence syntax to the Markdown Forem accepts:
+/// the shared inline rules, plus Forem-only handling of the site's embed
+/// fences and djot attribute blocks.
+///
+/// dev.to documents `{% embed URL %}` as its universal embed: GitHub and
+/// YouTube render natively, and any other reachable URL renders an
+/// OpenGraph card from the target page's metadata, so all four of the
+/// site's embed fences map onto it. djot attribute blocks such as
+/// `{.post-figure}` and the `{.post-figure-caption}` marker are dropped
+/// because Forem prints braces verbatim; the image and the caption text
+/// stay.
+pub fn djot_to_forem_markdown(body: String) -> String {
+  body
+  |> string.split("\n")
+  |> convert_forem_lines(Outside, [])
+  |> list.reverse
+  |> string.join("\n")
+}
+
+/// Where the Forem walker stands: outside any fence, inside a fenced code
+/// block that passes through verbatim, or inside an embed fence collecting
+/// the content that becomes a liquid tag.
+type ForemBlock {
+  Outside
+  InCode
+  InEmbed(tag: String, content: List(String))
+}
+
+fn convert_forem_lines(
+  lines: List(String),
+  block: ForemBlock,
+  acc: List(String),
+) -> List(String) {
+  case lines {
+    [] -> acc
+    [line, ..rest] ->
+      case block {
+        Outside ->
+          case is_fence(line) {
+            True ->
+              case forem_embed_tag(line) {
+                Ok(tag) -> convert_forem_lines(rest, InEmbed(tag, []), acc)
+                Error(Nil) ->
+                  convert_forem_lines(rest, InCode, [
+                    normalize_fence(line),
+                    ..acc
+                  ])
+              }
+            False ->
+              case is_attribute_block(line) {
+                True -> convert_forem_lines(rest, Outside, acc)
+                False ->
+                  convert_forem_lines(rest, Outside, [
+                    djot_to_markdown_line(strip_trailing_attributes(line)),
+                    ..acc
+                  ])
+              }
+          }
+        InCode ->
+          case is_fence(line) {
+            True -> convert_forem_lines(rest, Outside, [line, ..acc])
+            False -> convert_forem_lines(rest, InCode, [line, ..acc])
+          }
+        InEmbed(tag, content) ->
+          case is_fence(line) {
+            True ->
+              case liquid_tag(tag, content) {
+                Ok(rendered) ->
+                  convert_forem_lines(rest, Outside, [rendered, ..acc])
+                Error(Nil) -> convert_forem_lines(rest, Outside, acc)
+              }
+            False ->
+              convert_forem_lines(rest, InEmbed(tag, [line, ..content]), acc)
+          }
+      }
+  }
+}
+
+/// The fence tags the site renders as embed cards rather than code: their
+/// block carries a card target, so the Forem conversion renders it as a
+/// liquid tag instead of a fenced block.
+fn forem_embed_tag(line: String) -> Result(String, Nil) {
+  case fence_words(line) {
+    [tag, ..] ->
+      case tag {
+        "github" | "youtube" | "ninjas" | "embed" -> Ok(tag)
+        _ -> Error(Nil)
+      }
+    [] -> Error(Nil)
+  }
+}
+
+/// One collected embed fence rendered as its liquid tag. The first content
+/// line carries the pipe-separated card fields; only the first field — the
+/// target — survives, because the embed renders the rest from the linked
+/// page itself. A fence without a target renders nothing at all.
+fn liquid_tag(tag: String, content: List(String)) -> Result(String, Nil) {
+  case first_target(list.reverse(content)) {
+    Ok(target) ->
+      case tag {
+        "github" -> github_tag(target)
+        "youtube" -> youtube_tag(target)
+        "embed" -> url_tag(target)
+        "ninjas" -> ninjas_tag(target)
+        _ -> Error(Nil)
+      }
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+/// The first field of the first non-empty content line: the target the
+/// liquid tag embeds.
+fn first_target(content: List(String)) -> Result(String, Nil) {
+  case
+    content
+    |> list.map(string.trim)
+    |> list.filter(fn(line) { line != "" })
+  {
+    [] -> Error(Nil)
+    [line, ..] ->
+      case string.split(line, "|") {
+        [] -> Error(Nil)
+        [field, ..] ->
+          case string.trim(field) {
+            "" -> Error(Nil)
+            target -> Ok(target)
+          }
+      }
+  }
+}
+
+/// GitHub's embed takes the repository, so a deeper path such as
+/// `owner/repo/tree/branch` is trimmed back to `owner/repo`.
+fn github_tag(target: String) -> Result(String, Nil) {
+  case string.split(target, "/") {
+    [owner, repo, ..] if owner != "" && repo != "" ->
+      Ok("{% embed https://github.com/" <> owner <> "/" <> repo <> " %}")
+    _ -> Error(Nil)
+  }
+}
+
+/// A YouTube fence carries a bare video id or a full URL; dev.to's embed
+/// wants the complete URL, and its documented form is the watch link.
+fn youtube_tag(target: String) -> Result(String, Nil) {
+  case string.starts_with(target, "http") {
+    True -> Ok("{% embed " <> target <> " %}")
+    False -> Ok("{% embed https://www.youtube.com/watch?v=" <> target <> " %}")
+  }
+}
+
+/// An embed fence for an external website: the URL passes through and
+/// dev.to renders the card from the target's own metadata.
+fn url_tag(target: String) -> Result(String, Nil) {
+  Ok("{% embed " <> target <> " %}")
+}
+
+/// The site's own embed card links a ninjas.cl post; on Forem the same URL
+/// renders an OpenGraph card from the post page's metadata, so the English
+/// page is the embed target.
+fn ninjas_tag(target: String) -> Result(String, Nil) {
+  Ok("{% embed " <> site.production_url <> "blog/en/" <> target <> "/ %}")
+}
+
+/// A standalone djot attribute block, such as the caption marker
+/// `{.post-figure-caption}`: the site attaches the class to the block it
+/// decorates, while Forem prints braces verbatim, so the whole line is
+/// dropped and the block stays.
+fn is_attribute_block(line: String) -> Bool {
+  is_attribute_text(string.trim(line))
+}
+
+/// djot attribute syntax: `{.class}` or `{#id}`. Recognizing only
+/// attribute-shaped braces keeps prose and the braces inside fenced code
+/// untouched.
+fn is_attribute_text(text: String) -> Bool {
+  case string.starts_with(text, "{.") || string.starts_with(text, "{#") {
+    True -> string.ends_with(text, "}")
+    False -> False
+  }
+}
+
+/// A trailing djot attribute block — the `{.post-figure}` that follows an
+/// image's closing parenthesis — is dropped, keeping the image itself.
+/// Only an attribute-shaped block that ends the line directly after a `)`
+/// qualifies.
+fn strip_trailing_attributes(line: String) -> String {
+  case split_last_brace(string.split(string.trim_end(line), "{")) {
+    Ok(#(before, tail)) ->
+      case is_attribute_text("{" <> tail) && string.ends_with(before, ")") {
+        True -> before
+        False -> line
+      }
+    Error(Nil) -> line
+  }
+}
+
+/// The text before the final `{` and the part after it, so a trailing
+/// attribute block can be examined whole.
+fn split_last_brace(parts: List(String)) -> Result(#(String, String), Nil) {
+  case parts {
+    [before, tail] -> Ok(#(before, tail))
+    [head, ..rest] ->
+      case split_last_brace(rest) {
+        Ok(#(before, tail)) -> Ok(#(head <> "{" <> before, tail))
+        Error(Nil) -> Error(Nil)
+      }
+    [] -> Error(Nil)
+  }
 }
 
 /// Djot writes strong as `*text*` and emphasis as `_text_`; Markdown swaps

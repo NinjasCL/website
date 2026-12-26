@@ -501,6 +501,20 @@ Aliases: `task s` (setup), `task b` (build), `task o` (images.optimize), `task q
   against `[[:alnum:]\-]` and dev.to accepts at most four, so this guarantees
   acceptance at the cost of dropping accents. They are sent as a JSON array;
   Forem silently drops a comma-separated string.
+- The exported body is Forem-friendly Markdown: the site's embed fences
+  become dev.to liquid tags — `github` →
+  `{% embed https://github.com/owner/repo %}` (deeper paths trimmed to the
+  repository), `youtube` → `{% embed https://www.youtube.com/watch?v=ID %}`
+  (a bare id becomes a watch URL), `embed` → `{% embed url %}`, and
+  `ninjas` → `{% embed https://ninjas.cl/blog/en/<slug>/ %}` — because
+  dev.to's universal embed renders GitHub and YouTube natively and
+  OpenGraph cards for other reachable URLs, while `{% link %}` rejects
+  external sites. The fences' other fields are dropped; the embed renders
+  them from the target. djot attribute blocks are deleted — a trailing
+  `{.post-figure}` is stripped from the image and a standalone
+  `{.post-figure-caption}` line is removed, keeping the image and the
+  caption text — while braces inside fenced code stay untouched. The shared
+  Qiita conversion is unchanged.
 - Generation and publication are separate, as with Qiita and Akkoma. The
   default command and `--generate` only write local `forem.toml` files; they
   never contact the instance. `--dry-run` is not a supported option.

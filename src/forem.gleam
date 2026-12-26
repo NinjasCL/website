@@ -768,7 +768,7 @@ pub fn source_to_toml(
   use metadata <- result.try(parse_metadata(path, source))
   let markdown =
     support.body(source)
-    |> support.djot_to_markdown
+    |> support.djot_to_forem_markdown
     |> support.absolutize_local_paths
   Ok(render_toml(metadata, markdown, instance))
 }
