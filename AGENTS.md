@@ -224,7 +224,8 @@ task akkoma.auth.refresh      # Renew the access token from the stored refresh t
 task forem [POST]            # Generate forem.toml for a post (latest by default)
 task forem.publish [POST]    # Publish a generated forem.toml to dev.to (latest by default)
 task translate [POST]        # Translate the latest post, or one post, to en/ja/pt with OpenCode
-                             # (TRANSLATE_MODEL selects the model; default opencode/big-pickle)
+                             # (TRANSLATE_MODEL selects the model; default opencode/big-pickle,
+                             # falling back on failure to TRANSLATE_FALLBACK_MODEL, default opencode-go/glm-5.3)
 task draft -- "Title" [slug] # Create a draft from a title and optional explicit slug
 task draft.preview -- [slug] # Preview one draft with live reload at http://127.0.0.1:4000 (defaults to the latest draft)
 task draft.publish -- [slug] # Translate and promote the latest draft (or one draft) into blog/<slug>

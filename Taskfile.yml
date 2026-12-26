@@ -89,7 +89,7 @@ tasks:
 
   translate:
     aliases: [t]
-    desc: Translate the latest post (or one post) to en/ja/pt with OpenCode (TRANSLATE_MODEL overrides the model; default opencode/big-pickle)
+    desc: Translate the latest post (or one post) to en/ja/pt with OpenCode (TRANSLATE_MODEL overrides the model, TRANSLATE_FALLBACK_MODEL the failure fallback; defaults opencode/big-pickle and opencode-go/glm-5.3)
     silent: true
     preconditions:
       - sh: command -v opencode
@@ -135,16 +135,14 @@ tasks:
         fi
 
         dir=$(dirname "$source")
-        model=${TRANSLATE_MODEL-opencode/big-pickle}
-        echo "translate: translating $source with $model"
 
-        set --
-        if [ -n "$model" ]; then
-          set -- --model "$model"
-        fi
-
-        opencode run --auto "$@" --title "Translate $source" --file AGENTS.md --file "$source" \
-          "Translate the blog post at $source from Spanish into English, Japanese, and Brazilian Portuguese.
+        # First attempt uses the default model (TRANSLATE_MODEL overrides it).
+        # A failed run retries once with the fallback model (TRANSLATE_FALLBACK_MODEL
+        # overrides it) — an explicit model, because a bare `opencode run` falls back
+        # to opencode's own default (big-pickle), which OpenCode Go blocks.
+        translate_once() {
+          opencode run --auto "$@" --title "Translate $source" --file AGENTS.md --file "$source" \
+            "Translate the blog post at $source from Spanish into English, Japanese, and Brazilian Portuguese.
 
         Write exactly these files in the same directory:
         - $dir/index-en.djot (English)
@@ -160,6 +158,15 @@ tasks:
         Keep github, ninjas, youtube, and embed fences byte-for-byte.
         Use single asterisks for strong emphasis. Natural, idiomatic translations; no explanations in the files.
         After writing the files, print the three paths you wrote."
+        }
+
+        model=${TRANSLATE_MODEL:-opencode/big-pickle}
+        fallback=${TRANSLATE_FALLBACK_MODEL:-opencode-go/glm-5.3}
+        echo "translate: translating $source with $model"
+        if ! translate_once --model "$model"; then
+          echo "translate: $model failed; retrying with the fallback model $fallback" >&2
+          translate_once --model "$fallback"
+        fi
 
   draft:
     aliases: [n]
