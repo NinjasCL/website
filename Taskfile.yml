@@ -180,7 +180,10 @@ tasks:
       - gleam run -m drafts -- {{.CLI_ARGS}}
 
   opencode:
-    aliases: [obp, oglm, oqwen]
+    aliases:
+      - obp
+      - ogl
+      - oqwen
     desc: Open Opencode with a specific model (default: glm53 via alias ogl)
     silent: true
     cmds:
