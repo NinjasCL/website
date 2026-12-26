@@ -179,25 +179,49 @@ tasks:
     cmds:
       - gleam run -m drafts -- {{.CLI_ARGS}}
 
-  opencode:
-    aliases:
-      - obp
-      - ogl
-      - oqwen
-    desc: Open Opencode with a specific model (default: glm53 via alias ogl)
+  opencode.glm53:
+    aliases: [ogl]
+    desc: Open Opencode with glm53 model
     silent: true
     cmds:
       - |
         if [ -n "$1" ]; then
-          case "$1" in
-            obp) shift; opencode run --auto "$@" ;;
-            ogl) shift; opencode run --auto "$@" ;;
-            oqwen) shift; opencode run --auto --model ollama/qwen3.5:9b "$@" ;;
-            *) echo "opencode: invalid alias '$1'; use obp, ogl, or oqwen" >&2; exit 1 ;;
-          esac
-        else
+          shift
           opencode run --auto "$@"
+        else
+          opencode run --auto
         fi
+
+  opencode.bigpickle:
+    aliases: [obp]
+    desc: Open Opencode with big-pickle model
+    silent: true
+    cmds:
+      - |
+        if [ -n "$1" ]; then
+          shift
+          opencode run --auto --model opencode/big-pickle "$@"
+        else
+          opencode run --auto --model opencode/big-pickle
+        fi
+
+  opencode.qwen:
+    aliases: [oqwen]
+    desc: Open Opencode with qwen3.5:9b model via Ollama
+    silent: true
+    cmds:
+      - |
+        if [ -n "$1" ]; then
+          shift
+          opencode run --auto --model ollama/qwen3.5:9b "$@"
+        else
+          opencode run --auto --model ollama/qwen3.5:9b
+        fi
+
+  opencode:
+    desc: Open Opencode with glm53 model (default)
+    silent: true
+    deps: [opencode.glm53]
 
   images.featured:
     aliases: [f]
